@@ -18,12 +18,12 @@ const SHOTS = process.env.SHOTS || "";
   ck("mock: computer picks up to my 3rd slot", /pick 3 of/.test(await p.textContent(".clockbar")), await p.textContent(".clockbar"));
   if (SHOTS) await p.screenshot({ path: SHOTS + "/draft.png", fullPage: false });
   ck("headshot circles drawn", (await p.$$(".plist .hs")).length > 50);
-  ck("league logo chips", (await p.$$(".chips img")).length === 4);
+  ck("needs tracker shows 4 sports + bench", (await p.$$(".needs .need")).length === 5);
   // open a player card
   await p.click(".plist tbody tr:first-child .pl"); await p.waitForSelector(".pc-top");
   await p.waitForFunction(() => !/Loading stats/.test(document.querySelector("#modal-card").textContent), null, { timeout: 10000 });
   const card = await p.textContent("#modal-card");
-  ck("card: ranks + stats table", /Overall/.test(card) && /calendar year/.test(card) && /season/.test(card), card);
+  ck("card: ranks + stats table", /Rank/.test(card) && /Jan–Dec/.test(card) && /season/.test(card), card);
   if (SHOTS) await p.screenshot({ path: SHOTS + "/card.png" });
   await p.click("[data-close]");
   // draft the recommendation, then run to my next pick
@@ -36,7 +36,8 @@ const SHOTS = process.env.SHOTS || "";
   await p.click("#mk-auto"); await p.waitForSelector("#celebrate:not(.hidden)", { timeout: 60000 });
   ck("draft-complete celebration", /Draft complete|Your draft is complete/.test(await p.textContent("#cele-card")), await p.textContent("#cele-card"));
   if (SHOTS) await p.screenshot({ path: SHOTS + "/done.png" });
-  await p.click("#cele-ok");
+  await p.waitForSelector("#celebrate.hidden", { state: "attached", timeout: 6000 });
+  ck("celebration closes itself", true);
   const m = await p.evaluate(() => JSON.parse(localStorage.getItem("quadleague.mocks"))[0]);
   const E = require("../engine.js"); global.window = global.window || {}; require("../pool-data.js");
   const pool = E.parseSnapshot(window.QuadSnapshot), byId = new Map(); E.SPORTS.forEach(sp => pool[sp].forEach(x => byId.set(x.id, x)));
