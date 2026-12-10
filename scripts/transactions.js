@@ -29,6 +29,7 @@ async function run(leagues, now = Date.now()){
     // a team's roster once every decided move has happened (arrivals in, departures out)
     const rosterIds = slot => hold.filter(h => h.slot === slot && h.until === null).map(h => h.id);
     const order = standingsWorstFirst(lg), pri = slot => order.indexOf(slot);
+    const maxRoster = slot => lg.picks.filter(p => p.slot === slot && (p.kind || "player") === "player").length;   // roster size = what the team drafted
     // ---- waivers ----
     const due = lg.claims.filter(c => now >= W.nextBoundary(sportOf(c.add), +new Date(c.at)));
     if (due.length && (tx.mode === "waivers" || tx.mode === "both")){
@@ -40,16 +41,19 @@ async function run(leagues, now = Date.now()){
         if (!add){ fail("player not in the pool"); continue; }
         if (won.has(c.add)){ const w = won.get(c.add); ops.push({ op: "claim", cid: c.id, status: "lost", note: faab ? `outbid ($${w.bid})` : "a team lower in the standings claimed him" }); continue; }
         if (busy(c.add)){ fail("he was no longer available"); continue; }
-        if (owner(c.drop) !== c.slot || pendingOut.has(c.drop)){ fail("you no longer held the player you were dropping"); continue; }
+        const addOnly = !c.drop;            // add into an open roster spot, nobody dropped
+        if (!addOnly && (owner(c.drop) !== c.slot || pendingOut.has(c.drop))){ fail("you no longer held the player you were dropping"); continue; }
+        if (addOnly && rosterIds(c.slot).filter(id => !id.includes(":coach:")).length >= maxRoster(c.slot)){ fail("your roster was full"); continue; }
         if (faab && c.bid > budget.get(c.slot)){ fail("not enough FAAB left"); continue; }
-        const at = W.execTime([sportOf(c.add), sportOf(c.drop)], +new Date(c.at));
+        const at = W.execTime(addOnly ? [sportOf(c.add)] : [sportOf(c.add), sportOf(c.drop)], +new Date(c.at));
         if (!rosterOk(M, rosterIds(c.slot).filter(id => id !== c.drop).concat([c.add]))){ fail("that swap would leave a starting slot you can't fill"); continue; }
-        won.set(c.add, c); pendingOut.add(c.drop);
+        won.set(c.add, c); if (!addOnly) pendingOut.add(c.drop);
         const iso = new Date(at).toISOString();
-        ops.push({ op: "end", slot: c.slot, id: c.drop, at: iso }, { op: "start", slot: c.slot, id: c.add, at: iso, how: "waiver" });
+        if (!addOnly) ops.push({ op: "end", slot: c.slot, id: c.drop, at: iso });
+        ops.push({ op: "start", slot: c.slot, id: c.add, at: iso, how: "waiver" });
         if (faab && c.bid > 0){ ops.push({ op: "faab", slot: c.slot, spend: c.bid }); budget.set(c.slot, budget.get(c.slot) - c.bid); }
         ops.push({ op: "claim", cid: c.id, status: "won", note: faab ? `$${c.bid}` : "", exec_at: iso });
-        hold.find(h => h.id === c.drop && h.until === null).until = iso;
+        if (!addOnly) hold.find(h => h.id === c.drop && h.until === null).until = iso;
         hold.push({ slot: c.slot, id: c.add, since: iso, until: null });
         moves++;
       }
