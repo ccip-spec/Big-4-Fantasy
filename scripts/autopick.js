@@ -32,12 +32,12 @@ async function run(leagues){
       const p = expired || team.auto === "full" ? choosePick(M, lg.picks, team.queue, true, sl) : team.auto === "queue" ? choosePick(M, lg.picks, team.queue, false, sl) : null;
       if (!p){ if (didCoach) continue; break; }
       const mine = lg.picks.filter(x => x.slot === sl.t && (x.kind || "player") === "player").map(x => M.byId.get(x.id)).filter(Boolean);
-      const completes = E.completesLineup(mine, p, M.settings);
+      const completes = p.coach ? null : E.completesLineup(mine, p, M.settings);
       try { await rpc("job_auto_pick", { p_league: lg.id, p_player: p.id, p_n: snakeCount(lg), p_completes: completes }); }
       catch(e){ console.log(lg.id, "pick failed:", e.message); break; }
       console.log(`${lg.name}: pick ${snakeCount(lg) + 1}, team ${sl.t + 1} ${expired ? "(clock ran out)" : "(auto " + team.auto + ")"}: ${p.name}`);
-      lg.picks.push({ n: lg.picks.length, slot: sl.t, id: p.id, kind: "player" });
-      if (completes && lg.settings.coaches && !lg.owed.some(x => x.slot === sl.t && x.sport === completes))
+      lg.picks.push({ n: lg.picks.length, slot: sl.t, id: p.id, kind: p.coach ? "coach" : "player" });
+      if (completes && E.coachMode(lg.settings) === "earned" && !lg.owed.some(x => x.slot === sl.t && x.sport === completes))
         lg.owed.push({ slot: sl.t, sport: completes, n: lg.picks.length - 1, at: new Date().toISOString() });
       for (const t of lg.teams) t.queue = (t.queue || []).filter(id => id !== p.id);
       from = Date.now(); made++;

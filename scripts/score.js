@@ -86,7 +86,7 @@ async function playerGames(p, seasons){
       for (const c of st.categories || []) for (const e of c.events || []){
         const meta = (d.events || {})[e.eventId] || {}; if (!meta.gameDate) continue;
         const v = {}; d.names.forEach((nm, i) => v[nm] = e.stats[i]);
-        out.push({ date: W.etDate(Date.parse(meta.gameDate)), pts: gamePoints(p.sport, group, v, meta), ev: e.eventId + group });
+        out.push({ date: W.etDate(Date.parse(meta.gameDate)), pts: gamePoints(p.sport, group, v, meta), ev: e.eventId + group, group });
       }
     }
   }
@@ -112,10 +112,12 @@ async function scoreLeague(lg, M, today){
     for (let t = 0; t < T; t++){
       const entries = [];
       for (const id of ids){
-        const p = M.byId.get(id); if (!p || p.sport !== sp || p.coach || (E.isK(p) && !settings.kickers)) continue;
+        const p = M.byId.get(id); if (!p || p.sport !== sp || p.coach || (E.isK(p) && !E.hasK(settings))) continue;
         if (!W.heldAll(lg.holdings, t, id, win.start, win.end)) continue;
-        const pts = (games.get(id) || []).filter(g => g.date >= win.from && g.date <= win.to).reduce((a, g) => a + g.pts, 0);
-        if (pts) entries.push({ p, pts });
+        const wk = (games.get(id) || []).filter(g => g.date >= win.from && g.date <= win.to), pts = wk.reduce((a, g) => a + g.pts, 0);
+        // a two-way player (Ohtani) is P-eligible only in a week he pitched; all his points count wherever he plays
+        const pos = p.twoWay && !wk.some(g => g.group === "P") ? p.pos.filter(q => q !== "P") : null;
+        if (pts) entries.push(pos ? { p, pts, pos } : { p, pts });
       }
       const lu = E.lineupFrom(entries, sp, settings), m = E.multFor(sp, settings);
       weekRows.push({ w, slot: t, sport: sp, pts: Math.round(lu.total * m * 10) / 10, final,

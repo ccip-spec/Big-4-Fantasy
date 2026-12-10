@@ -26,14 +26,15 @@ function leagueModel(lg){
   E.prepareLeague(pool, SNAP);
   const coaches = E.SPORTS.flatMap(sp => E.coachesFrom(SNAP)[sp]), byId = new Map();
   for (const sp of E.SPORTS) for (const p of pool[sp]) byId.set(p.id, p); for (const c of coaches) byId.set(c.id, c);
-  const all = E.SPORTS.flatMap(sp => pool[sp]).filter(p => settings.kickers || !E.isK(p)), val = E.makeValuer(pool, settings);
-  settings.coachEarned = true;
+  const all = E.SPORTS.flatMap(sp => pool[sp]).filter(p => E.hasK(settings) || !E.isK(p)), val = E.makeValuer(pool, settings);
+  if (!settings.fmt && settings.coaches && !settings.coachMode) settings.coachEarned = true;     // shared leagues before formats: earned coach picks
   const m = { settings, pool, byId, all, coaches, val, sorted: all.slice().sort((a,b) => val.vor(b) - val.vor(a)), plan: E.draftPlan(settings, settings.seed),
     bound: { vor: val.vor, slack: 4 * 0.01 * Math.max(...all.map(p => val.proj(p))) }, scorer: E.botScorer(val, settings, settings.seed, 0, 0) };
   models.set(key, m); return m;
 }
-// Who is on the clock in the snake (mirrors ql_clock). Coach picks are free picks outside it.
-const snakeCount = lg => lg.picks.filter(p => (p.kind || "player") === "player").length;
+// Who is on the clock (mirrors ql_clock). "earned" coach picks are free picks outside the order;
+// "after" coach picks are rounds of the order, so every pick counts.
+const snakeCount = lg => E.coachMode(lg.settings) === "after" ? lg.picks.length : lg.picks.filter(p => (p.kind || "player") === "player").length;
 function clockOf(lg, M){ const np = snakeCount(lg); return np < M.plan.length ? M.plan[np] : null; }
 // Draft fully over: every snake pick made and every earned coach pick taken (mirrors ql_done).
 const draftDone = (lg, M) => !clockOf(lg, M) && !(lg.owed || []).length;
@@ -43,11 +44,12 @@ const coachLine = lg => { const first = {}; for (const o of (lg.owed || []).slic
 function choosePick(M, picks, queue, useBoard, sl){
   const taken = new Set(picks.map(p => p.id));
   const mine = picks.filter(p => p.slot === sl.t).map(p => M.byId.get(p.id)).filter(Boolean);
-  const mainLeft = E.mainRounds(M.settings) - mine.filter(p => !p.coach && !E.isK(p)).length, st = E.rosterState(mine, M.settings);
-  const legal = p => p && !taken.has(p.id) && (sl.phase === "K" ? E.isK(p) : sl.phase === "C" ? (p.coach && p.sport === sl.sport) : E.canTake(p, st, M.settings, mainLeft));
+  const mainLeft = E.mainRounds(M.settings) - mine.filter(p => !p.coach && !(E.isK(p) && E.kRounds(M.settings))).length, st = E.rosterState(mine, M.settings);
+  const coachSports = E.SPORTS.filter(sp => !mine.some(p => p.coach && p.sport === sp));
+  const legal = p => p && !taken.has(p.id) && (sl.phase === "K" ? E.isK(p) : sl.phase === "C" ? (p.coach && (sl.sport ? p.sport === sl.sport : coachSports.includes(p.sport))) : E.canTake(p, st, M.settings, mainLeft));
   for (const id of queue || []){ const p = M.byId.get(id); if (legal(p)) return p; }
   if (!useBoard) return null;
-  if (sl.phase !== "main") return E.chooseSpecial((sl.phase === "K" ? M.all : M.coaches).filter(p => !taken.has(p.id)), sl.phase, sl.sport, M.val);
+  if (sl.phase !== "main") return E.chooseSpecial((sl.phase === "K" ? M.all : M.coaches).filter(p => !taken.has(p.id)), sl.phase, sl.sport, M.val, coachSports);
   return E.choosePick(M.sorted.filter(p => !taken.has(p.id)), mine, M.settings, mainLeft, M.scorer, M.bound);
 }
 // Players team `slot` holds at time t (not counting future arrivals).
