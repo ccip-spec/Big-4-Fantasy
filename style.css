@@ -636,3 +636,81 @@ tr.me td:first-child{box-shadow:inset 4px 0 0 var(--ink)}
 .optcard:has(input:checked){border-color:var(--ink);background:var(--surface-2)}
 a[data-card]{color:inherit;text-decoration:none;font-weight:600;border-bottom:1px solid var(--rule-strong)}
 a[data-card]:hover{border-bottom-color:var(--ink)}
+
+/* ===================== v5: readable type, clean headshots, profiles, catch-up row ===================== */
+:root{ --d:'Inter',-apple-system,'Segoe UI',Roboto,Arial,sans-serif; --m:'Inter',-apple-system,'Segoe UI',Roboto,Arial,sans-serif }
+body{font-size:14.5px;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-feature-settings:"tnum" 1,"cv11" 1}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){ --ink:#ECECEC; --ink-2:#B4B4B4; --ink-3:#868686 }}
+:root[data-theme="dark"]{ --ink:#ECECEC; --ink-2:#B4B4B4; --ink-3:#868686 }
+.pl .nm b{font-weight:600;font-size:13.5px;letter-spacing:-.005em}
+.pl .nm span{font-size:11.5px}
+td,th{font-variant-numeric:tabular-nums}
+/* headshots: the cut-out photo on nothing, no card or colour bar behind the head */
+.hs,.hs.lgx{background:none;border:none!important;border-radius:0}
+.hs:not(:has(img)){background:var(--surface-3);border-radius:50%}
+/* team pictures */
+.tav{flex:none;display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;overflow:hidden;vertical-align:middle;background:var(--surface-3);
+  font-family:var(--cond);font-weight:700;font-size:12px;letter-spacing:.04em;color:var(--ink-2)}
+.tav img{width:100%;height:100%;object-fit:cover}
+.tav.sm{width:22px;height:22px;font-size:10px;margin-right:6px}
+.tav.xl{width:104px;height:104px;font-size:34px}
+.tn{display:inline-flex;align-items:center;gap:8px;min-width:0}
+.tn>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lghead .who{display:inline-flex;align-items:center}
+.clockbar .side b.otc{display:inline-flex;align-items:center;gap:10px}
+.clockbar .side b.otc .tav{width:34px;height:34px}
+/* profile */
+.prof{display:flex;gap:26px;align-items:flex-start;flex-wrap:wrap}
+.profpic{display:flex;flex-direction:column;align-items:center;gap:10px}
+.proff{flex:1;min-width:240px;display:flex;flex-direction:column;gap:12px}
+.proff input{width:100%;max-width:360px}
+/* draft room: chat next to the latest picks */
+.catchup{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:14px;margin-bottom:14px}
+.catchup .panel{margin:0;padding:12px 14px;display:flex;flex-direction:column}
+.cuh{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}.cuh h3{margin:0}
+.catchup .chatbox{height:300px}
+.cu-list{height:300px;overflow-y:auto}
+.cu-row{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--rule)}
+.cu-row:last-child{border-bottom:none}
+.cu-row.me{box-shadow:inset 3px 0 0 var(--ink);padding-left:8px}
+.cu-row .pk{font-family:var(--cond);font-weight:700;font-size:15px;color:var(--ink-3);letter-spacing:.04em}
+.cu-t{display:flex;flex-direction:column;align-items:flex-end;gap:2px;font-size:12.5px;max-width:150px}
+.cu-t .tav{width:20px;height:20px;font-size:9px}.cu-t small{color:var(--ink-3);font-size:11px}
+@media (max-width:860px){ .catchup{grid-template-columns:1fr} .catchup .chatbox,.cu-list{height:240px} }
+/* season progress (season leagues) */
+.sprog{display:grid;grid-template-columns:auto repeat(4,minmax(0,1fr));gap:8px 16px;align-items:center;padding:10px 0 12px;margin-bottom:8px;border-bottom:1px solid var(--rule)}
+.sprog .lbl{font-family:var(--cond);text-transform:uppercase;letter-spacing:.1em;font-size:13px;font-weight:700;color:var(--ink-3)}
+.sprog .sp{display:grid;grid-template-columns:34px 1fr 40px;gap:8px;align-items:center}
+.sprog .n{font-family:var(--cond);font-weight:700;font-size:14px;letter-spacing:.06em}
+.sprog .bar{height:6px;background:var(--surface-3)}.sprog .bar i{display:block;height:100%}
+.sprog b{font-family:var(--cond);font-size:15px;text-align:right}
+.sprog .NFL .n{color:var(--nfl)}.sprog .NFL i{background:var(--nfl)}.sprog .NBA .n{color:var(--nba)}.sprog .NBA i{background:var(--nba)}
+.sprog .NHL .n{color:var(--nhl)}.sprog .NHL i{background:var(--nhl)}.sprog .MLB .n{color:var(--mlb)}.sprog .MLB i{background:var(--mlb)}
+@media (max-width:700px){ .sprog{grid-template-columns:1fr 1fr} .sprog .lbl{grid-column:1/-1} }
+/* chat: avatar + feed rows, likes, pictures */
+.msg,.msg.mine,.msg.cm{display:grid;grid-template-columns:30px minmax(0,1fr);gap:10px;border-left:none!important;padding:8px 4px;border-bottom:1px solid var(--rule)}
+.msg.mine .mh b{color:var(--ink)}
+.msg .tav{width:30px;height:30px}
+.msg .mh{gap:8px;align-items:baseline}
+.msg .mh b{font-size:14.5px}
+.msg .mh .ow{font-size:12px;color:var(--ink-3);opacity:1}
+.msg .mb{font-size:14.5px;line-height:1.4;margin-top:2px}
+.msg .mb a{color:inherit;text-decoration:underline}
+.mm{margin-top:6px}.mm img{display:block;max-width:min(280px,100%);max-height:260px;cursor:zoom-in}
+.mm.big img{max-width:100%;max-height:none;cursor:zoom-out}
+.like{display:inline-flex;align-items:center;gap:4px;margin-top:4px;background:none;border:none;padding:2px 0;color:var(--ink-3);cursor:pointer;font-size:12px;font-weight:600}
+.like svg{fill:none;stroke:currentColor;stroke-width:2}
+.like.has{color:var(--ink-2)}.like.on{color:#FF4D5E}.like.on svg{fill:#FF4D5E;stroke:#FF4D5E}
+.like:disabled{cursor:default}
+.msg:not(:hover) .like:not(.has){opacity:.0}
+@media (hover:none){ .msg .like{opacity:1!important} }
+.chatin{align-items:center}
+.att{display:grid;place-items:center;width:40px;height:40px;border:1px solid var(--rule-strong);color:var(--ink-2);cursor:pointer;flex:none}
+.att:hover{color:var(--ink);border-color:var(--ink)}
+.chatfile{display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--rule)}
+.chatfile img{height:48px;width:auto}
+label.act{display:inline-block;cursor:pointer;font-family:var(--cond);text-transform:uppercase;letter-spacing:.08em;font-size:14px;font-weight:700;
+  background:var(--surface-2);color:var(--ink);border:1px solid var(--rule-strong);padding:9px 14px}
+label.act:hover{border-color:var(--ink)}
+.chatfile[hidden]{display:none}
+.lghead .who{gap:5px}
