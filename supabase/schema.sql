@@ -1,0 +1,566 @@
+-- Quad League database. Run once in Supabase: SQL Editor > New query > paste all of this > Run.
+-- Every table has row-level security on and no policies, so the public key cannot read or
+-- write tables directly. The site goes through the functions below. Team codes and the
+-- commissioner code are the passwords: whoever holds a team's code acts for that team.
+-- Jobs (auto-pick, waivers, trades, scoring) use the secret service key.
+-- Everything lives in its own schema, "quad", so it can share a Supabase project with other
+-- apps without touching their tables. After running this, add "quad" to the project's
+-- exposed schemas: Project Settings > Data API > Exposed schemas.
+
+create schema if not exists quad;
+grant usage on schema quad to anon, authenticated, service_role;
+set search_path = quad;
+
+create table if not exists leagues (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  settings jsonb not null,             -- engine settings + tx: {mode: none|waivers|trades|both, waiver: faab|inverse, faab: n}
+  plan int[] not null,                 -- team slot on the clock for every pick, in order (engine.draftPlan)
+  clock_hours numeric not null default 12,
+  pause_overnight boolean not null default true,   -- the pick clock stops midnight-8am Eastern
+  draft_start timestamptz not null,
+  clock_from timestamptz not null,     -- when the current pick's clock started
+  paused boolean not null default false,
+  owed jsonb not null default '[]',    -- free coach picks earned and not yet made: [{slot, sport, n, at}], n = the earning pick
+  created_at timestamptz not null default now()
+);
+create table if not exists league_secrets (
+  league_id uuid primary key references leagues on delete cascade,
+  commish_code text not null unique
+);
+create table if not exists teams (
+  league_id uuid references leagues on delete cascade,
+  slot int not null,
+  name text not null,
+  auto text not null default 'off' check (auto in ('off', 'queue', 'full')),
+  queue text[] not null default '{}',
+  watch text[] not null default '{}',
+  faab int not null default 0,         -- FAAB dollars left (FAAB waivers only)
+  primary key (league_id, slot)
+);
+create table if not exists team_secrets (
+  code text primary key,
+  league_id uuid not null,
+  slot int not null,
+  foreign key (league_id, slot) references teams on delete cascade
+);
+create table if not exists picks (
+  league_id uuid references leagues on delete cascade,
+  n int not null,                      -- 0-based overall pick number
+  slot int not null,
+  player_id text not null,
+  made_at timestamptz not null default now(),
+  auto boolean not null default false,
+  kind text not null default 'player',  -- player | coach
+  earns text,                           -- sport whose starting lineup this pick completed (earns a coach pick)
+  primary key (league_id, n),
+  unique (league_id, player_id)
+);
+-- Who holds whom, and when. A drafted player is held from the start (since null). A move
+-- ends one holding and starts another at a week boundary; a player counts for a team in a
+-- sport-week only if the team held him for the whole week.
+create table if not exists holdings (
+  id bigserial primary key,
+  league_id uuid references leagues on delete cascade,
+  slot int not null,
+  player_id text not null,
+  since timestamptz,
+  until timestamptz,
+  how text not null default 'draft'    -- draft | waiver | trade
+);
+create index if not exists holdings_league on holdings (league_id, player_id);
+create table if not exists writeins (
+  league_id uuid references leagues on delete cascade,
+  id text not null,
+  player jsonb not null,
+  added_by int,
+  created_at timestamptz not null default now(),
+  primary key (league_id, id)
+);
+create table if not exists claims (
+  id bigserial primary key,
+  league_id uuid references leagues on delete cascade,
+  slot int not null,
+  add_id text not null,
+  drop_id text not null,
+  bid int not null default 0,
+  status text not null default 'pending',   -- pending | won | lost | failed | cancelled
+  note text,
+  exec_at timestamptz,                      -- when the swap takes effect (won claims)
+  created_at timestamptz not null default now(),
+  processed_at timestamptz
+);
+create table if not exists trades (
+  id bigserial primary key,
+  league_id uuid references leagues on delete cascade,
+  from_slot int not null,
+  to_slot int not null,
+  give text[] not null,                     -- from_slot's players
+  get text[] not null,                      -- to_slot's players
+  status text not null default 'proposed',  -- proposed | accepted | rejected | cancelled | done | failed
+  note text,
+  created_at timestamptz not null default now(),
+  decided_at timestamptz,
+  done_at timestamptz
+);
+create table if not exists week_scores (
+  league_id uuid references leagues on delete cascade,
+  week int not null,
+  slot int not null,
+  sport text not null,
+  pts numeric not null,
+  final boolean not null default false,
+  lineup jsonb,
+  updated_at timestamptz not null default now(),
+  primary key (league_id, week, slot, sport)
+);
+
+alter table leagues enable row level security;
+alter table league_secrets enable row level security;
+alter table teams enable row level security;
+alter table team_secrets enable row level security;
+alter table picks enable row level security;
+alter table holdings enable row level security;
+alter table writeins enable row level security;
+alter table claims enable row level security;
+alter table trades enable row level security;
+alter table week_scores enable row level security;
+
+-- 8-character codes without look-alike characters (no 0/O, 1/I/L).
+create or replace function ql_code() returns text language sql volatile as $$
+  select string_agg(substr('ABCDEFGHJKMNPQRSTUVWXYZ23456789', 1 + (get_byte(b, i) % 31), 1), '')
+  from (select uuid_send(gen_random_uuid()) b) x, generate_series(0, 7) i
+$$;
+create or replace function ql_team(p_code text) returns team_secrets language sql stable security definer set search_path = quad as $$
+  select * from team_secrets where code = upper(trim(p_code))
+$$;
+create or replace function ql_commish(p_code text) returns uuid language sql stable security definer set search_path = quad as $$
+  select league_id from league_secrets where commish_code = upper(trim(p_code))
+$$;
+-- does team `p_slot` hold the player right now (and isn't already letting him go)?
+create or replace function ql_holds(lid uuid, p_slot int, pid text) returns boolean language sql stable security definer set search_path = quad as $$
+  select exists (select 1 from holdings where league_id = lid and slot = p_slot and player_id = pid and (since is null or since <= now()) and until is null)
+$$;
+create or replace function ql_owned(lid uuid, pid text) returns boolean language sql stable security definer set search_path = quad as $$
+  select exists (select 1 from holdings where league_id = lid and player_id = pid and (until is null or until > now()))
+$$;
+
+-- Who is on the clock: the oldest earned coach pick if any, else the next pick in the snake order.
+create or replace function ql_clock(lid uuid) returns json language plpgsql stable security definer set search_path = quad as $$
+declare lg leagues; np int;
+begin
+  select * into lg from leagues where id = lid;
+  select count(*) into np from picks where league_id = lid and kind = 'player';
+  if np >= array_length(lg.plan, 1) then return json_build_object('slot', null, 'np', np, 'done', true); end if;
+  return json_build_object('slot', lg.plan[np + 1], 'np', np, 'done', false);
+end $$;
+-- The draft is over when every snake pick is made and every earned coach pick is taken.
+create or replace function ql_done(lid uuid) returns boolean language sql stable security definer set search_path = quad as $$
+  select (ql_clock(lid)->>'done')::boolean and jsonb_array_length((select owed from leagues where id = lid)) = 0
+$$;
+
+create or replace function create_league(p_name text, p_settings jsonb, p_plan int[], p_clock numeric,
+                                         p_pause boolean, p_start timestamptz)
+returns json language plpgsql security definer set search_path = quad as $$
+declare lid uuid; cc text; t int; nteams int := (p_settings->>'teams')::int; codes json; budget int := coalesce((p_settings->'tx'->>'faab')::int, 0);
+begin
+  if nteams is null or nteams < 2 or nteams > 16 then raise exception 'Teams must be 2-16.'; end if;
+  if p_clock is null or p_clock < 0.25 or p_clock > 72 then raise exception 'Pick clock must be 15 minutes to 72 hours.'; end if;
+  if array_length(p_plan, 1) is null or array_length(p_plan, 1) > 2000 then raise exception 'Bad draft order.'; end if;
+  if budget < 0 or budget > 100000 then raise exception 'FAAB budget must be 0-100,000.'; end if;
+  insert into leagues (name, settings, plan, clock_hours, pause_overnight, draft_start, clock_from)
+    values (left(coalesce(nullif(trim(p_name), ''), 'Quad League'), 60), p_settings, p_plan, p_clock, coalesce(p_pause, true), p_start, p_start)
+    returning id into lid;
+  cc := ql_code();
+  insert into league_secrets values (lid, cc);
+  for t in 0 .. nteams - 1 loop
+    insert into teams (league_id, slot, name, faab) values (lid, t, 'Team ' || (t + 1), budget);
+    insert into team_secrets values (ql_code(), lid, t);
+  end loop;
+  select json_agg(json_build_object('slot', slot, 'code', code) order by slot) into codes from team_secrets where league_id = lid;
+  return json_build_object('league_id', lid, 'commish_code', cc, 'teams', codes);
+end $$;
+
+create or replace function whoami(p_code text) returns json language sql stable security definer set search_path = quad as $$
+  select coalesce(
+    (select json_build_object('league_id', league_id, 'slot', slot, 'commish', false) from team_secrets where code = upper(trim(p_code))),
+    (select json_build_object('league_id', league_id, 'slot', null, 'commish', true) from league_secrets where commish_code = upper(trim(p_code))))
+$$;
+
+-- Everything the site shows. Waiver bids stay private until processed.
+create or replace function league_state(p_league uuid) returns json language sql stable security definer set search_path = quad as $$
+  select json_build_object(
+    'now', now(),
+    'league', (select json_build_object('id', id, 'name', name, 'settings', settings, 'plan', plan, 'clock_hours', clock_hours,
+                 'pause_overnight', pause_overnight, 'draft_start', draft_start, 'clock_from', clock_from, 'paused', paused, 'owed', owed)
+               from leagues where id = p_league),
+    -- an auto-drafting team's queue is shared with league members' browsers so any of them can make its pick
+    'teams', (select coalesce(json_agg(json_build_object('slot', slot, 'name', name, 'auto', auto, 'faab', faab, 'aq', case when auto <> 'off' then queue end) order by slot), '[]') from teams where league_id = p_league),
+    'picks', (select coalesce(json_agg(json_build_object('n', n, 'slot', slot, 'id', player_id, 'at', made_at, 'auto', auto, 'kind', kind) order by n), '[]') from picks where league_id = p_league),
+    -- during the draft, rosters are just the picks, so holdings are only sent once it's over (keeps polling light)
+    'holdings', case when ql_done(p_league) then (select coalesce(json_agg(json_build_object('slot', slot, 'id', player_id, 'since', since, 'until', until, 'how', how)), '[]') from holdings where league_id = p_league) else '[]'::json end,
+    'claims', (select coalesce(json_agg(json_build_object('id', id, 'slot', slot, 'add', add_id, 'drop', drop_id, 'bid', bid, 'status', status, 'note', note, 'exec_at', exec_at, 'at', processed_at) order by processed_at desc), '[]')
+               from claims where league_id = p_league and status in ('won', 'lost', 'failed')),
+    'trades', (select coalesce(json_agg(json_build_object('id', id, 'from', from_slot, 'to', to_slot, 'give', give, 'get', get, 'status', status, 'note', note, 'at', created_at, 'decided', decided_at) order by created_at desc), '[]')
+               from trades where league_id = p_league),
+    'writeins', (select coalesce(json_agg(player order by created_at), '[]') from writeins where league_id = p_league),
+    'scores', (select coalesce(json_agg(json_build_object('w', week, 'slot', slot, 'sport', sport, 'pts', pts, 'final', final)), '[]') from week_scores where league_id = p_league))
+$$;
+-- A tiny fingerprint of the league; the site polls this and only downloads league_state when it changes.
+create or replace function league_rev(p_league uuid) returns text language sql stable security definer set search_path = quad as $$
+  select md5(concat_ws('|',
+    (select count(*) || ':' || coalesce(max(n), -1) from picks where league_id = p_league),
+    (select count(*) || ':' || coalesce(max(id), 0) || ':' || count(until) from holdings where league_id = p_league),
+    (select count(*) || ':' || coalesce(max(processed_at)::text, '') from claims where league_id = p_league and status <> 'pending'),
+    (select coalesce(string_agg(id || status, ',' order by id), '') from trades where league_id = p_league),
+    (select count(*) from writeins where league_id = p_league),
+    (select count(*) || ':' || coalesce(max(updated_at)::text, '') from week_scores where league_id = p_league),
+    (select concat_ws(',', name, clock_hours, pause_overnight, draft_start, clock_from, paused, owed::text) from leagues where id = p_league),
+    (select string_agg(concat_ws(',', name, auto, faab), ';' order by slot) from teams where league_id = p_league)))
+$$;
+-- One team's lineup detail for a week (kept out of league_state to keep it small).
+create or replace function week_detail(p_league uuid, p_week int) returns json language sql stable security definer set search_path = quad as $$
+  select coalesce(json_agg(json_build_object('slot', slot, 'sport', sport, 'pts', pts, 'final', final, 'lineup', lineup)), '[]') from week_scores where league_id = p_league and week = p_week
+$$;
+
+create or replace function my_team(p_code text) returns json language sql stable security definer set search_path = quad as $$
+  select json_build_object('league_id', t.league_id, 'slot', t.slot, 'name', t.name, 'auto', t.auto, 'queue', t.queue, 'watch', t.watch, 'faab', t.faab,
+    'claims', (select coalesce(json_agg(json_build_object('id', c.id, 'add', c.add_id, 'drop', c.drop_id, 'bid', c.bid, 'status', c.status, 'note', c.note) order by c.id), '[]')
+               from claims c where c.league_id = t.league_id and c.slot = t.slot and c.status = 'pending'))
+  from team_secrets s join teams t using (league_id, slot) where s.code = upper(trim(p_code))
+$$;
+
+-- Internal: record the next snake pick for the team on the clock. Locks the league row so two picks
+-- can't race. p_expect = how many snake picks the caller saw (refused if the draft moved on).
+-- p_completes: the sport whose starting lineup this pick fills (the site works that out from
+-- positions); with the coaches package it earns that team a free coach pick in that sport.
+create or replace function ql_insert_pick(lid uuid, p_slot int, p_player text, p_auto boolean, p_expect int, p_completes text)
+returns json language plpgsql security definer set search_path = quad as $$
+declare lg leagues; n int; ck json; sp text := split_part(p_player, ':', 1);
+begin
+  select * into lg from leagues where id = lid for update;
+  if not found then raise exception 'No such league.'; end if;
+  ck := ql_clock(lid);
+  if p_expect is not null and p_expect <> (ck->>'np')::int then raise exception 'The draft moved on; refresh.'; end if;
+  if (ck->>'done')::boolean then raise exception 'The draft is over.'; end if;
+  if (ck->>'slot')::int <> p_slot then raise exception 'It is not your pick.'; end if;
+  if p_player is null or length(p_player) > 120 or p_player !~ '^(NFL|NBA|NHL|MLB):' then raise exception 'Bad player.'; end if;
+  if p_player like '%:coach:%' then raise exception 'Coaches are free picks you get when you fill a lineup.'; end if;
+  if exists (select 1 from picks where league_id = lid and player_id = p_player) then raise exception 'He was already taken.'; end if;
+  select count(*) into n from picks where league_id = lid;
+  insert into picks (league_id, n, slot, player_id, auto, kind, earns) values (lid, n, p_slot, p_player, p_auto, 'player', case when p_completes = sp then sp end);
+  insert into holdings (league_id, slot, player_id, since, until, how) values (lid, p_slot, p_player, null, null, 'draft');
+  if coalesce((lg.settings->>'coaches')::boolean, false) and p_completes = sp
+     and not exists (select 1 from picks where league_id = lid and slot = p_slot and kind = 'coach' and player_id like sp || ':%')
+     and not exists (select 1 from jsonb_array_elements(lg.owed) o where (o->>'slot')::int = p_slot and o->>'sport' = sp)
+     and (select count(*) from picks where league_id = lid and slot = p_slot and kind = 'player' and player_id like sp || ':%') >= 9 then
+    update leagues set owed = owed || jsonb_build_array(jsonb_build_object('slot', p_slot, 'sport', sp, 'n', n, 'at', now())) where id = lid;
+  end if;
+  update leagues set clock_from = now() where id = lid;
+  update teams set queue = array_remove(queue, p_player), watch = array_remove(watch, p_player) where league_id = lid;
+  return json_build_object('ok', true, 'n', n);
+end $$;
+-- Internal: a free coach pick. Doesn't use a turn or touch the pick clock. Within a sport, the team
+-- that filled its lineup first picks its coach first.
+create or replace function ql_insert_coach(lid uuid, p_slot int, p_coach text, p_auto boolean)
+returns json language plpgsql security definer set search_path = quad as $$
+declare lg leagues; sp text := split_part(p_coach, ':', 1); first jsonb; n int;
+begin
+  select * into lg from leagues where id = lid for update;
+  if p_coach not like '%:coach:%' then raise exception 'Pick a coach.'; end if;
+  select o into first from jsonb_array_elements(lg.owed) o where o->>'sport' = sp order by (o->>'n')::int limit 1;
+  if first is null or not exists (select 1 from jsonb_array_elements(lg.owed) o where (o->>'slot')::int = p_slot and o->>'sport' = sp) then
+    raise exception 'No % coach pick owed to that team.', sp; end if;
+  if (first->>'slot')::int <> p_slot then raise exception 'Another team filled its % lineup first and picks its coach first.', sp; end if;
+  if exists (select 1 from picks where league_id = lid and player_id = p_coach) then raise exception 'That coach was already taken.'; end if;
+  select count(*) into n from picks where league_id = lid;
+  insert into picks (league_id, n, slot, player_id, auto, kind) values (lid, n, p_slot, p_coach, p_auto, 'coach');
+  insert into holdings (league_id, slot, player_id, since, until, how) values (lid, p_slot, p_coach, null, null, 'draft');
+  update leagues set owed = coalesce((select jsonb_agg(o order by (o->>'n')::int) from jsonb_array_elements(owed) o where not ((o->>'slot')::int = p_slot and o->>'sport' = sp)), '[]') where id = lid;
+  return json_build_object('ok', true, 'n', n);
+end $$;
+create or replace function make_coach_pick(p_code text, p_coach text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code);
+begin
+  if s.code is null then raise exception 'Unknown team code.'; end if;
+  return ql_insert_coach(s.league_id, s.slot, p_coach, false);
+end $$;
+-- A league member's browser may take the coach for a team on full auto-draft.
+create or replace function auto_coach_for(p_code text, p_slot int, p_coach text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare lid uuid := coalesce((ql_team(p_code)).league_id, ql_commish(p_code));
+begin
+  if lid is null then raise exception 'Unknown code.'; end if;
+  if (select auto from teams where league_id = lid and slot = p_slot) <> 'full' then raise exception 'That team is not on full auto-draft.'; end if;
+  return ql_insert_coach(lid, p_slot, p_coach, true);
+end $$;
+create or replace function commish_coach_pick(p_code text, p_slot int, p_coach text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare lid uuid := ql_commish(p_code);
+begin
+  if lid is null then raise exception 'Not the commissioner code.'; end if;
+  return ql_insert_coach(lid, p_slot, p_coach, false);
+end $$;
+create or replace function job_coach_pick(p_league uuid, p_slot int, p_coach text) returns json
+language plpgsql security definer set search_path = quad as $$
+begin
+  return ql_insert_coach(p_league, p_slot, p_coach, true);
+end $$;
+
+create or replace function make_pick(p_code text, p_player text, p_n int, p_completes text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code); lg leagues;
+begin
+  if s.code is null then raise exception 'Unknown team code.'; end if;
+  select * into lg from leagues where id = s.league_id;
+  if lg.paused then raise exception 'The commissioner has paused the draft.'; end if;
+  if now() < lg.draft_start then raise exception 'The draft has not started yet.'; end if;
+  return ql_insert_pick(s.league_id, s.slot, p_player, false, p_n, p_completes);
+end $$;
+
+-- Any league member's browser may make the pick for a team on the clock that has auto-draft
+-- on, so the draft keeps moving between job runs. Queue-only teams: only from their queue.
+create or replace function auto_pick_for(p_code text, p_player text, p_n int, p_completes text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code); lid uuid; lg leagues; tm teams; ck json;
+begin
+  lid := coalesce(s.league_id, ql_commish(p_code));
+  if lid is null then raise exception 'Unknown code.'; end if;
+  select * into lg from leagues where id = lid;
+  if lg.paused or now() < lg.draft_start then raise exception 'The draft is not running.'; end if;
+  ck := ql_clock(lid);
+  if (ck->>'done')::boolean then raise exception 'The draft is over.'; end if;
+  select * into tm from teams where league_id = lid and slot = (ck->>'slot')::int;
+  if tm.auto = 'off' then raise exception 'That team is not on auto-draft.'; end if;
+  if tm.auto = 'queue' and not (p_player = any(tm.queue)) then raise exception 'Queue auto-draft only takes queued players.'; end if;
+  return ql_insert_pick(lid, tm.slot, p_player, true, p_n, p_completes);
+end $$;
+
+create or replace function set_team(p_code text, p_name text, p_auto text, p_queue text[], p_watch text[]) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code);
+begin
+  if s.code is null then raise exception 'Unknown team code.'; end if;
+  if coalesce(array_length(p_queue, 1), 0) > 300 or coalesce(array_length(p_watch, 1), 0) > 300 then raise exception 'List is too long.'; end if;
+  if p_auto is not null and p_auto not in ('off', 'queue', 'full') then raise exception 'Bad auto-draft setting.'; end if;
+  update teams set name = coalesce(left(nullif(trim(p_name), ''), 28), name), auto = coalesce(p_auto, auto),
+                   queue = coalesce(p_queue, queue), watch = coalesce(p_watch, watch)
+    where league_id = s.league_id and slot = s.slot;
+  return my_team(p_code);
+end $$;
+
+create or replace function add_writein(p_code text, p_player jsonb) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code); lid uuid; pid text := p_player->>'id';
+begin
+  lid := coalesce(s.league_id, ql_commish(p_code));
+  if lid is null then raise exception 'Unknown code.'; end if;
+  if pid is null or pid !~ '^(NFL|NBA|NHL|MLB):' or length(pid) > 80 or length(p_player::text) > 2000 then raise exception 'Bad prospect.'; end if;
+  insert into writeins (league_id, id, player, added_by) values (lid, pid, p_player, s.slot) on conflict (league_id, id) do nothing;
+  return json_build_object('ok', true);
+end $$;
+create or replace function remove_writein(p_code text, p_id text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare lid uuid := coalesce((ql_team(p_code)).league_id, ql_commish(p_code));
+begin
+  if lid is null then raise exception 'Unknown code.'; end if;
+  if exists (select 1 from holdings where league_id = lid and player_id = p_id) then raise exception 'He is on a roster.'; end if;
+  delete from writeins where league_id = lid and id = p_id;
+  return json_build_object('ok', true);
+end $$;
+
+-- ---------- transactions (when the league has them) ----------
+create or replace function submit_claim(p_code text, p_add text, p_drop text, p_bid int) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code); lg leagues; mode text; tm teams;
+begin
+  if s.code is null then raise exception 'Unknown team code.'; end if;
+  select * into lg from leagues where id = s.league_id; mode := coalesce(lg.settings->'tx'->>'mode', 'none');
+  if mode not in ('waivers', 'both') then raise exception 'This league has no waivers.'; end if;
+  if not ql_done(s.league_id) then raise exception 'Waivers open when the draft is done.'; end if;
+  if p_add !~ '^(NFL|NBA|NHL|MLB):' or p_add like '%:coach:%' or p_drop like '%:coach:%' then raise exception 'Coaches can''t be added or dropped.'; end if;
+  if ql_owned(s.league_id, p_add) then raise exception 'He is on a roster.'; end if;
+  if not ql_holds(s.league_id, s.slot, p_drop) then raise exception 'You don''t hold the player you are dropping.'; end if;
+  select * into tm from teams where league_id = s.league_id and slot = s.slot;
+  if coalesce(p_bid, 0) < 0 or (lg.settings->'tx'->>'waiver' = 'faab' and coalesce(p_bid, 0) > tm.faab) then raise exception 'Bid is more than you have left.'; end if;
+  if (select count(*) from claims where league_id = s.league_id and slot = s.slot and status = 'pending') >= 20 then raise exception 'Twenty pending claims at most.'; end if;
+  if exists (select 1 from claims where league_id = s.league_id and slot = s.slot and status = 'pending' and add_id = p_add and drop_id = p_drop) then
+    raise exception 'You already have that claim in.'; end if;
+  insert into claims (league_id, slot, add_id, drop_id, bid) values (s.league_id, s.slot, p_add, p_drop,
+    case when lg.settings->'tx'->>'waiver' = 'faab' then coalesce(p_bid, 0) else 0 end);
+  return my_team(p_code);
+end $$;
+create or replace function cancel_claim(p_code text, p_id bigint) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code);
+begin
+  update claims set status = 'cancelled', processed_at = now() where id = p_id and league_id = s.league_id and slot = s.slot and status = 'pending';
+  return my_team(p_code);
+end $$;
+create or replace function propose_trade(p_code text, p_to int, p_give text[], p_get text[]) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code); lg leagues; x text;
+begin
+  if s.code is null then raise exception 'Unknown team code.'; end if;
+  select * into lg from leagues where id = s.league_id;
+  if coalesce(lg.settings->'tx'->>'mode', 'none') not in ('trades', 'both') then raise exception 'This league has no trades.'; end if;
+  if not ql_done(s.league_id) then raise exception 'Trades open when the draft is done.'; end if;
+  if p_to = s.slot or not exists (select 1 from teams where league_id = s.league_id and slot = p_to) then raise exception 'Pick another team.'; end if;
+  if coalesce(array_length(p_give, 1), 0) = 0 or coalesce(array_length(p_give, 1), 0) <> coalesce(array_length(p_get, 1), 0) or array_length(p_give, 1) > 5 then
+    raise exception 'Trades are 1-5 players each way, the same number each way.'; end if;
+  if exists (select 1 from unnest(p_give || p_get) u(pid) where u.pid like '%:coach:%') then raise exception 'Coaches can''t be traded.'; end if;
+  foreach x in array p_give loop if not ql_holds(s.league_id, s.slot, x) then raise exception 'You don''t hold %.', split_part(x, ':', 2); end if; end loop;
+  foreach x in array p_get loop if not ql_holds(s.league_id, p_to, x) then raise exception 'They don''t hold %.', split_part(x, ':', 2); end if; end loop;
+  insert into trades (league_id, from_slot, to_slot, give, get) values (s.league_id, s.slot, p_to, p_give, p_get);
+  return json_build_object('ok', true);
+end $$;
+create or replace function answer_trade(p_code text, p_id bigint, p_answer text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code); tr trades;
+begin
+  select * into tr from trades where id = p_id and league_id = s.league_id and status = 'proposed';
+  if not found then raise exception 'That offer is no longer open.'; end if;
+  if p_answer = 'cancel' and tr.from_slot = s.slot then update trades set status = 'cancelled', decided_at = now() where id = p_id;
+  elsif p_answer in ('accept', 'reject') and tr.to_slot = s.slot then
+    update trades set status = case when p_answer = 'accept' then 'accepted' else 'rejected' end, decided_at = now() where id = p_id;
+  else raise exception 'You can''t do that to this offer.'; end if;
+  return json_build_object('ok', true);
+end $$;
+
+-- ---------- commissioner ----------
+create or replace function commish_codes(p_code text) returns json language plpgsql security definer set search_path = quad as $$
+declare lid uuid := ql_commish(p_code);
+begin
+  if lid is null then raise exception 'Not the commissioner code.'; end if;
+  return (select json_agg(json_build_object('slot', s.slot, 'code', s.code, 'name', t.name) order by s.slot)
+          from team_secrets s join teams t using (league_id, slot) where s.league_id = lid);
+end $$;
+create or replace function commish_update(p_code text, p_patch jsonb) returns json
+language plpgsql security definer set search_path = quad as $$
+declare lid uuid := ql_commish(p_code); lg leagues;
+begin
+  if lid is null then raise exception 'Not the commissioner code.'; end if;
+  select * into lg from leagues where id = lid for update;
+  update leagues set
+    name = coalesce(left(nullif(trim(p_patch->>'name'), ''), 60), name),
+    clock_hours = coalesce((p_patch->>'clock_hours')::numeric, clock_hours),
+    pause_overnight = coalesce((p_patch->>'pause_overnight')::boolean, pause_overnight),
+    draft_start = coalesce((p_patch->>'draft_start')::timestamptz, draft_start),
+    paused = coalesce((p_patch->>'paused')::boolean, paused),
+    clock_from = case when (p_patch->>'paused')::boolean is false and lg.paused then now()
+                      when p_patch ? 'draft_start' and not exists (select 1 from picks where league_id = lid) then (p_patch->>'draft_start')::timestamptz
+                      else clock_from end
+  where id = lid;
+  if p_patch ? 'team_names' then
+    update teams t set name = left(nullif(trim(x.value), ''), 28)
+      from jsonb_each_text(p_patch->'team_names') x where t.league_id = lid and t.slot = x.key::int and nullif(trim(x.value), '') is not null;
+  end if;
+  return json_build_object('ok', true);
+end $$;
+create or replace function commish_undo(p_code text) returns json language plpgsql security definer set search_path = quad as $$
+declare lid uuid := ql_commish(p_code); last picks; earn picks;
+begin
+  if lid is null then raise exception 'Not the commissioner code.'; end if;
+  perform 1 from leagues where id = lid for update;
+  select * into last from picks where league_id = lid order by n desc limit 1;
+  if not found then raise exception 'No picks to undo.'; end if;
+  if exists (select 1 from holdings where league_id = lid and how <> 'draft') then raise exception 'Moves have been made since the draft; undo is closed.'; end if;
+  delete from picks where league_id = lid and n = last.n;
+  delete from holdings where league_id = lid and player_id = last.player_id and how = 'draft';
+  if last.kind = 'coach' then            -- the coach pick is owed again, in its original place in line
+    select * into earn from picks where league_id = lid and slot = last.slot and earns = split_part(last.player_id, ':', 1);
+    update leagues set owed = (select jsonb_agg(o order by (o->>'n')::int) from jsonb_array_elements(owed || jsonb_build_array(
+      jsonb_build_object('slot', last.slot, 'sport', split_part(last.player_id, ':', 1), 'n', earn.n, 'at', now()))) o) where id = lid;
+  else
+    if last.earns is not null then       -- the lineup isn't full any more: no coach pick owed, and any coach taken goes back
+      update leagues set owed = coalesce((select jsonb_agg(o order by (o->>'n')::int) from jsonb_array_elements(owed) o where (o->>'n')::int <> last.n), '[]') where id = lid;
+      delete from holdings where league_id = lid and how = 'draft' and player_id in (select player_id from picks where league_id = lid and slot = last.slot and kind = 'coach' and player_id like last.earns || ':%');
+      delete from picks where league_id = lid and slot = last.slot and kind = 'coach' and player_id like last.earns || ':%';
+    end if;
+    update leagues set clock_from = now() where id = lid;
+  end if;
+  return json_build_object('ok', true, 'undone', last.n);
+end $$;
+create or replace function commish_pick(p_code text, p_player text, p_n int, p_completes text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare lid uuid := ql_commish(p_code); ck json;
+begin
+  if lid is null then raise exception 'Not the commissioner code.'; end if;
+  ck := ql_clock(lid);
+  if (ck->>'done')::boolean then raise exception 'The draft is over.'; end if;
+  return ql_insert_pick(lid, (ck->>'slot')::int, p_player, false, p_n, p_completes);
+end $$;
+create or replace function commish_trade(p_code text, p_id bigint, p_answer text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare lid uuid := ql_commish(p_code);
+begin
+  if lid is null then raise exception 'Not the commissioner code.'; end if;
+  update trades set status = 'rejected', note = 'vetoed by the commissioner', decided_at = now()
+    where id = p_id and league_id = lid and status in ('proposed', 'accepted') and p_answer = 'veto';
+  return json_build_object('ok', true);
+end $$;
+
+-- ---------- jobs (service key only) ----------
+create or replace function job_auto_pick(p_league uuid, p_player text, p_n int, p_completes text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare ck json := ql_clock(p_league);
+begin
+  return ql_insert_pick(p_league, (ck->>'slot')::int, p_player, true, p_n, p_completes);
+end $$;
+create or replace function job_leagues() returns json language sql stable security definer set search_path = quad as $$
+  select coalesce(json_agg(json_build_object('id', l.id, 'name', l.name, 'settings', l.settings, 'plan', l.plan, 'clock_hours', l.clock_hours,
+      'pause_overnight', l.pause_overnight, 'draft_start', l.draft_start, 'clock_from', l.clock_from, 'paused', l.paused, 'owed', l.owed,
+      'picks', (select coalesce(json_agg(json_build_object('n', n, 'slot', slot, 'id', player_id, 'kind', kind) order by n), '[]') from picks p where p.league_id = l.id),
+      'holdings', (select coalesce(json_agg(json_build_object('hid', id, 'slot', slot, 'id', player_id, 'since', since, 'until', until)), '[]') from holdings h where h.league_id = l.id),
+      'claims', (select coalesce(json_agg(json_build_object('id', id, 'slot', slot, 'add', add_id, 'drop', drop_id, 'bid', bid, 'at', created_at) order by id), '[]') from claims c where c.league_id = l.id and c.status = 'pending'),
+      'trades', (select coalesce(json_agg(json_build_object('id', id, 'from', from_slot, 'to', to_slot, 'give', give, 'get', get, 'decided', decided_at) order by decided_at), '[]') from trades t where t.league_id = l.id and t.status = 'accepted'),
+      'writeins', (select coalesce(json_agg(player), '[]') from writeins w where w.league_id = l.id),
+      'scores', (select coalesce(json_agg(json_build_object('w', week, 'slot', slot, 'sport', sport, 'pts', pts)), '[]') from week_scores s where s.league_id = l.id),
+      'teams', (select coalesce(json_agg(json_build_object('slot', slot, 'auto', auto, 'queue', queue, 'faab', faab) order by slot), '[]') from teams t where t.league_id = l.id))), '[]')
+  from leagues l
+$$;
+-- Apply a batch of roster operations decided by the transactions job, atomically.
+create or replace function job_apply(p_league uuid, p_ops jsonb) returns json
+language plpgsql security definer set search_path = quad as $$
+declare o jsonb; k int := 0;
+begin
+  perform 1 from leagues where id = p_league for update;
+  for o in select * from jsonb_array_elements(p_ops) loop
+    k := k + 1;
+    case o->>'op'
+      when 'end' then
+        update holdings set until = (o->>'at')::timestamptz where league_id = p_league and slot = (o->>'slot')::int and player_id = o->>'id' and until is null;
+        if not found then raise exception 'op %: % is not held by slot %', k, o->>'id', o->>'slot'; end if;
+      when 'start' then
+        if exists (select 1 from holdings where league_id = p_league and player_id = o->>'id' and (until is null or until > (o->>'at')::timestamptz)) then
+          raise exception 'op %: % is already held', k, o->>'id'; end if;
+        insert into holdings (league_id, slot, player_id, since, until, how) values (p_league, (o->>'slot')::int, o->>'id', (o->>'at')::timestamptz, null, o->>'how');
+      when 'faab' then update teams set faab = faab - (o->>'spend')::int where league_id = p_league and slot = (o->>'slot')::int;
+      when 'claim' then update claims set status = o->>'status', note = o->>'note', exec_at = (o->>'exec_at')::timestamptz, processed_at = now() where id = (o->>'cid')::bigint and league_id = p_league;
+      when 'trade' then update trades set status = o->>'status', note = o->>'note', done_at = now() where id = (o->>'tid')::bigint and league_id = p_league;
+      else raise exception 'op %: unknown', k;
+    end case;
+  end loop;
+  return json_build_object('ok', true, 'ops', k);
+end $$;
+-- Full recompute: replaces every score row of the league (p_first = true on the first batch).
+create or replace function job_write_scores(p_league uuid, p_rows jsonb, p_first boolean) returns json
+language plpgsql security definer set search_path = quad as $$
+begin
+  if p_first then delete from week_scores where league_id = p_league; end if;
+  insert into week_scores (league_id, week, slot, sport, pts, final, lineup)
+    select p_league, (r->>'w')::int, (r->>'slot')::int, r->>'sport', (r->>'pts')::numeric, coalesce((r->>'final')::boolean, false), r->'lineup' from jsonb_array_elements(p_rows) r
+  on conflict (league_id, week, slot, sport) do update set pts = excluded.pts, final = excluded.final, lineup = excluded.lineup, updated_at = now();
+  return json_build_object('ok', true, 'rows', jsonb_array_length(p_rows));
+end $$;
+
+-- Who may call what: the site (public key) gets the player-facing functions; jobs need the secret key.
+revoke all on function ql_team(text), ql_commish(text), ql_holds(uuid, int, text), ql_owned(uuid, text), ql_insert_pick(uuid, int, text, boolean, int, text), ql_insert_coach(uuid, int, text, boolean), ql_clock(uuid), ql_done(uuid),
+  job_auto_pick(uuid, text, int, text), job_coach_pick(uuid, int, text), job_leagues(), job_apply(uuid, jsonb), job_write_scores(uuid, jsonb, boolean) from public, anon, authenticated;
+grant execute on function job_auto_pick(uuid, text, int, text), job_coach_pick(uuid, int, text), job_leagues(), job_apply(uuid, jsonb), job_write_scores(uuid, jsonb, boolean) to service_role;
+grant execute on function create_league(text, jsonb, int[], numeric, boolean, timestamptz), whoami(text), league_state(uuid), week_detail(uuid, int), my_team(text),
+  make_pick(text, text, int, text), auto_pick_for(text, text, int, text), make_coach_pick(text, text), auto_coach_for(text, int, text), commish_coach_pick(text, int, text), set_team(text, text, text, text[], text[]), add_writein(text, jsonb), remove_writein(text, text),
+  submit_claim(text, text, text, int), cancel_claim(text, bigint), propose_trade(text, int, text[], text[]), answer_trade(text, bigint, text),
+  commish_codes(text), commish_update(text, jsonb), commish_undo(text), commish_pick(text, text, int, text), commish_trade(text, bigint, text) to anon, authenticated;
+grant execute on function league_rev(uuid) to anon, authenticated;
