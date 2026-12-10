@@ -1018,7 +1018,7 @@ const GL = {
   NHL_G: [["SV", "saves"], ["GA", "goalsAgainst"], ["SV%", "savePct"], ["DEC", "decision"]],
   MLB_H: [["AB", "atBats"], ["H", "hits"], ["HR", "homeRuns"], ["R", "runs"], ["RBI", "RBIs"], ["SB", "stolenBases"], ["BB", "walks"]],
   MLB_P: [["IP", "innings"], ["H", "hits"], ["ER", "earnedRuns"], ["BB", "walks"], ["K", "strikeouts"], ["DEC", "wins-losses"]],
-  NFL_QB: [["CMP-ATT", "completions-passingAttempts"], ["YDS", "passingYards"], ["TD", "passingTouchdowns"], ["INT", "interceptions"], ["RUSH", "rushingYards"]],
+  NFL_QB: [["C/ATT", "completions/passingAttempts"], ["YDS", "passingYards"], ["TD", "passingTouchdowns"], ["INT", "interceptions"], ["RUSH", "rushingYards"]],
   NFL_X: [["CAR", "rushingAttempts"], ["RUSH", "rushingYards"], ["REC", "receptions"], ["REC YD", "receivingYards"], ["TD", "rushingTouchdowns+receivingTouchdowns"]],
   NFL_K: [["FG", "fieldGoalsMade-fieldGoalAttempts"], ["LNG", "longFieldGoalMade"], ["XP", "extraPointsMade-extraPointAttempts"]],
 };
@@ -1143,7 +1143,7 @@ async function cardLog(p, X){
   if (!games.length){ $("gl-t").innerHTML = `<p class="hint">No games in this period.</p>`; return; }
   const mult = E.multFor(p.sport, X.settings), groups = glGroups(p).map(g => g[0]).filter(g => games.some(x => x.lines[g]));
   const cols = groups.flatMap(g => glCols(p, g).map(c => [g, ...c]));
-  const val = (v, name) => { if (!v) return "–"; if (name.includes("+")) return name.split("+").reduce((a, k) => a + (parseFloat(v[k]) || 0), 0); const x = v[name]; return x === undefined || x === "" ? "–" : esc(x); };
+  const val = (v, name) => { if (!v) return "–"; if (name.includes("+")) return name.split("+").reduce((a, k) => a + (parseFloat(v[k]) || 0), 0); if (name.includes("/")) return name.split("/").map(k => v[k] === undefined ? "–" : esc(v[k])).join("/"); const x = v[name]; return x === undefined || x === "" ? "–" : esc(x); };
   const total = games.reduce((a, g) => a + g.pts * mult, 0);
   $("gl-t").innerHTML = `<p class="pc-line"><b>${games.length}</b> games · <b>${f1(total)}</b> pts · <b>${f1(total / games.length)}</b> per game</p>
     <div class="tw gl"><table><thead><tr><th>Date</th><th>Opp</th><th>Result</th>${cols.map(c => `<th class="n">${c[1]}</th>`).join("")}<th class="n">FPTS</th></tr></thead><tbody>` +
