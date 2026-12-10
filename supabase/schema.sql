@@ -417,9 +417,15 @@ begin
   select * into lg from leagues where id = s.league_id; mode := coalesce(lg.settings->'tx'->>'mode', 'none');
   if mode not in ('waivers', 'both') then raise exception 'This league has no waivers.'; end if;
   if not ql_done(s.league_id) then raise exception 'Waivers open when the draft is done.'; end if;
+  p_drop := coalesce(p_drop, '');
   if p_add !~ '^(NFL|NBA|NHL|MLB):' or p_add like '%:coach:%' or p_drop like '%:coach:%' then raise exception 'Coaches can''t be added or dropped.'; end if;
   if ql_owned(s.league_id, p_add) then raise exception 'He is on a roster.'; end if;
-  if not ql_holds(s.league_id, s.slot, p_drop) then raise exception 'You don''t hold the player you are dropping.'; end if;
+  if p_drop = '' then
+    -- add without a drop: only into an open roster spot (roster size = what the team drafted)
+    if ql_roster_count(s.league_id, s.slot) + (select count(*) from claims where league_id = s.league_id and slot = s.slot and status = 'pending' and drop_id = '')
+       >= (select count(*) from picks where league_id = s.league_id and slot = s.slot and kind = 'player') then
+      raise exception 'Your roster is full: pick someone to drop.'; end if;
+  elsif not ql_holds(s.league_id, s.slot, p_drop) then raise exception 'You don''t hold the player you are dropping.'; end if;
   select * into tm from teams where league_id = s.league_id and slot = s.slot;
   if coalesce(p_bid, 0) < 0 or (lg.settings->'tx'->>'waiver' = 'faab' and coalesce(p_bid, 0) > tm.faab) then raise exception 'Bid is more than you have left.'; end if;
   if (select count(*) from claims where league_id = s.league_id and slot = s.slot and status = 'pending') >= 20 then raise exception 'Twenty pending claims at most.'; end if;
@@ -703,3 +709,48 @@ $$;
 revoke all on function ql_admin(text) from public, anon, authenticated;
 grant execute on function chat_post(text, text), chat_list(uuid, bigint), commish_set_order(text, int[], int[]), commish_delete_league(text),
   admin_leagues(text), admin_delete_league(text, uuid), adp_record(jsonb), adp_board(), player_hits(uuid, text) to anon, authenticated;
+
+
+-- ---------- drops: a player leaves at the end of his sport's week ----------
+-- Next week boundary strictly after now: Monday 00:00 Eastern (NBA, NHL, MLB) or Tuesday 00:00 (NFL), as in weeks.js.
+create or replace function ql_next_boundary(sp text) returns timestamptz language sql stable as $$
+  select (case when sp = 'NFL' then
+      case when date_trunc('week', now() at time zone 'America/New_York') + interval '1 day' > (now() at time zone 'America/New_York')
+           then date_trunc('week', now() at time zone 'America/New_York') + interval '1 day'
+           else date_trunc('week', now() at time zone 'America/New_York') + interval '8 days' end
+    else date_trunc('week', now() at time zone 'America/New_York') + interval '7 days' end) at time zone 'America/New_York'
+$$;
+-- players on a team's roster once every decided move has happened (coaches don't count)
+create or replace function ql_roster_count(lid uuid, p_slot int) returns int language sql stable security definer set search_path = quad as $$
+  select count(*)::int from holdings where league_id = lid and slot = p_slot and until is null and player_id not like '%:coach:%'
+$$;
+create or replace function drop_player(p_code text, p_id text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code); lg leagues; at timestamptz;
+begin
+  if s.code is null then raise exception 'Unknown team code.'; end if;
+  select * into lg from leagues where id = s.league_id;
+  if coalesce(lg.settings->'tx'->>'mode', 'none') not in ('waivers', 'both') then raise exception 'This league has no waivers, so no drops.'; end if;
+  if not ql_done(s.league_id) then raise exception 'Drops open when the draft is done.'; end if;
+  if p_id like '%:coach:%' then raise exception 'Coaches can''t be dropped.'; end if;
+  if not ql_holds(s.league_id, s.slot, p_id) then raise exception 'You don''t hold him (or he''s already leaving).'; end if;
+  at := ql_next_boundary(split_part(p_id, ':', 1));
+  update holdings set until = at where league_id = s.league_id and slot = s.slot and player_id = p_id and until is null;
+  update claims set status = 'cancelled', note = 'player dropped', processed_at = now() where league_id = s.league_id and slot = s.slot and status = 'pending' and drop_id = p_id;
+  return json_build_object('ok', true, 'until', at);
+end $$;
+create or replace function cancel_drop(p_code text, p_id text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code); h holdings;
+begin
+  if s.code is null then raise exception 'Unknown team code.'; end if;
+  select * into h from holdings where league_id = s.league_id and slot = s.slot and player_id = p_id and until > now() order by id desc limit 1;
+  if not found then raise exception 'No pending drop for him.'; end if;
+  -- a drop that is half of a waiver swap or a trade can't be undone here
+  if exists (select 1 from holdings where league_id = s.league_id and since = h.until and (slot = s.slot or player_id = p_id)) then
+    raise exception 'That move is part of a waiver claim or trade.'; end if;
+  update holdings set until = null where id = h.id;
+  return json_build_object('ok', true);
+end $$;
+revoke all on function ql_roster_count(uuid, int) from public, anon, authenticated;
+grant execute on function drop_player(text, text), cancel_drop(text, text) to anon, authenticated;
