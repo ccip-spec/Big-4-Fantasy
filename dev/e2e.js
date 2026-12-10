@@ -18,12 +18,12 @@ const SHOTS = process.env.SHOTS || "";
   ck("mock: computer picks up to my 3rd slot", /pick 3 of/.test(await p.textContent(".clockbar")), await p.textContent(".clockbar"));
   if (SHOTS) await p.screenshot({ path: SHOTS + "/draft.png", fullPage: false });
   ck("headshot circles drawn", (await p.$$(".plist .hs")).length > 50);
-  ck("needs tracker shows 4 sports + bench", (await p.$$(".needs .need")).length === 5);
+  ck("needs tracker shows 4 sports + bench", (await p.$$(".needs .needc")).length === 5);
   // open a player card
   await p.click(".plist tbody tr:first-child .pl"); await p.waitForSelector(".pc-top");
   await p.waitForFunction(() => !/Loading stats/.test(document.querySelector("#modal-card").textContent), null, { timeout: 10000 });
   const card = await p.textContent("#modal-card");
-  ck("card: ranks + stats table", /Rank/.test(card) && /Jan–Dec/.test(card) && /season/.test(card), card);
+  ck("card: ranks + stats table", /Rank/.test(card) && /so far/.test(card) && /FPTS/.test(card), card);
   if (SHOTS) await p.screenshot({ path: SHOTS + "/card.png" });
   await p.click("[data-close]");
   // draft the recommendation, then run to my next pick

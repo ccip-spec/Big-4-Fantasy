@@ -45,7 +45,27 @@ const SHOTS = process.env.SHOTS || "";
   if (SHOTS) await t1.screenshot({ path: SHOTS + "/claim.png" });
   await t1.fill("#cl-bid", "7"); await t1.click("#cl-go"); await t1.waitForTimeout(800);
   ck("claim submitted from player card", sql(`select bid from claims where league_id='${lid}' and slot=0 and status='pending'`) === "7");
+  // drop a player from his card; the drop is pending until his week ends
+  t1.on("dialog", d => d.accept());
+  await t1.goto(BASE + `#/league/${lid}/team`); await t1.waitForSelector(".teamgrid .rsport");
+  const dropId = await t1.$eval(".rsport.MLB .srow.bn [data-card]", e => e.dataset.card);
+  await t1.click(`.rsport.MLB .srow.bn [data-card="${dropId}"]`); await t1.waitForSelector("[data-drop]"); await t1.click("[data-drop]"); await t1.waitForTimeout(900);
+  ck("drop scheduled for the end of the week", /^20\d\d-/.test(sql(`select until from holdings where league_id='${lid}' and slot=0 and player_id='${dropId.replace(/'/g, "''")}'`)));
+  await t1.goto(BASE + `#/league/${lid}/moves`); await t1.waitForSelector(".txrow");
+  const mv = await t1.textContent("#tab");
+  ck("moves: pending drop + league transactions", /Your pending moves/.test(mv) && /leaves/.test(mv) && /League transactions/.test(mv) && /pending · takes effect/.test(mv), mv.slice(0, 300));
+  if (SHOTS) await t1.screenshot({ path: SHOTS + "/moves.png", fullPage: true });
+  // with a spot opening, a claim can go in without a drop
+  await t1.goto(BASE + `#/league/${lid}/players`); await t1.waitForSelector("[data-claim]");
+  await t1.click("[data-claim]"); await t1.waitForSelector("#cl-go");
+  ck("claim form offers 'Nobody (open roster spot)'", (await t1.$eval("#cl-drop", s => s.options[0].value)) === "");
+  await t1.click("#cl-go"); await t1.waitForTimeout(800);
+  ck("add-only claim stored", sql(`select count(*) from claims where league_id='${lid}' and slot=0 and status='pending' and drop_id=''`) === "1");
+  // run waivers a couple of weeks from now: the add-only claim goes through into the opened spot
+  await require("../scripts/transactions.js").run(await rpc("job_leagues"), Date.now() + 14 * 864e5);
+  ck("waiver job processes the add-only claim", sql(`select status from claims where league_id='${lid}' and slot=0 and drop_id=''`).split("\n").includes("won"), sql(`select status, note from claims where league_id='${lid}' and slot=0`));
   // game log tab (needs ESPN from this browser)
+  await t1.goto(BASE + `#/league/${lid}/players`); await t1.waitForSelector("#rs-t tbody tr");
   await t1.click("#rs-t tbody tr:first-child .pl"); await t1.waitForSelector('[data-ctab="log"]'); await t1.click('[data-ctab="log"]');
   await t1.waitForFunction(() => !/Loading games/.test(document.querySelector("#pc-body").textContent), null, { timeout: 20000 }).catch(() => {});
   const gl = await t1.textContent("#pc-body");
