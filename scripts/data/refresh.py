@@ -213,8 +213,14 @@ def injuries():
                                          "ret": ((i.get("details") or {}).get("returnDate") or "")[:10], "short": (i.get("shortComment") or "")[:220]}
     return out
 def missed_share(sp, inj):
+    """Share of the coming year a listed injury takes away. A known return date wins: days out / 365.
+       Questionable / Day-To-Day / Probable never cut the projection."""
     st, c = inj["status"], inj["comment"].lower()
-    if "season" in c and ("out for" in c or "rest of" in c or "season-ending" in c): return 0.9
+    if st in ("Questionable", "Day-To-Day", "Probable", "Doubtful"): return 0.0
+    if inj.get("ret"):
+        try: return round(min(0.9, max(0, (datetime.date.fromisoformat(inj["ret"]) - TODAY).days) / 365), 2)
+        except ValueError: pass
+    if re.search(r"season-ending|out for the (rest of the )?season|(rest|remainder) of the (\d{4} )?season", c): return 0.9
     if st in ("Injured Reserve", "60-Day-IL"): return {"NFL": 0.25, "NHL": 0.15, "NBA": 0.2, "MLB": 0.3}[sp]
     if st in ("Out", "Suspension", "15-Day-IL", "10-Day-IL", "7-Day-IL"): return 0.08
     return 0.0
