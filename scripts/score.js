@@ -7,49 +7,8 @@
 const { E, W, rpc, ready } = require("./lib.js");
 const PATH = { NFL: "football/nfl", NBA: "basketball/nba", NHL: "hockey/nhl", MLB: "baseball/mlb" };
 const URL = (sp, id, season, cat) => `https://site.web.api.espn.com/apis/common/v3/sports/${PATH[sp]}/athletes/${id}/gamelog?season=${season}${cat ? "&category=" + cat : ""}`;
-const num = x => { const v = parseFloat(x); return isFinite(v) ? v : 0; };
-const part = (x, i) => num(String(x || "").split("-")[i]);
-const V = Object.fromEntries(E.SPORTS.map(sp => [sp, Object.fromEntries(E.NATIVE[sp])]));
 
-// Fantasy points for one game line, by stat group. Only lines the draft projections also use.
-function gamePoints(sport, group, v, meta){
-  const g = k => num(v[k]);
-  if (sport === "NBA"){
-    const pts = g("points"), reb = g("totalRebounds"), ast = g("assists"), stl = g("steals"), blk = g("blocks");
-    const dd = [pts, reb, ast, stl, blk].filter(x => x >= 10).length, n = V.NBA;
-    return pts * n["Point"] + part(v["threePointFieldGoalsMade-threePointFieldGoalsAttempted"], 0) * n["3-pointer made (bonus)"] + reb * n["Rebound"] + ast * n["Assist"]
-      + stl * n["Steal"] + blk * n["Block"] + g("turnovers") * n["Turnover"] + (dd >= 2 ? n["Double-double"] : 0) + (dd >= 3 ? n["Triple-double"] : 0);
-  }
-  if (sport === "NHL"){
-    const n = V.NHL;
-    if (group === "G"){
-      return g("wins") * n["Goalie win"] + g("saves") * n["Save"] + g("goalsAgainst") * n["Goal against"] + g("shutouts") * n["Shutout"] + g("overtimeLosses") * n["OT loss"];
-    }
-    return g("goals") * n["Goal"] + g("assists") * n["Assist"] + g("shotsTotal") * n["Shot on goal"];
-  }
-  if (sport === "MLB"){
-    const n = V.MLB;
-    if (group === "P"){
-      const ip = g("innings"), outs = Math.trunc(ip) * 3 + Math.round((ip - Math.trunc(ip)) * 10), sbh = v["saves-blownSaves-holds"];
-      return outs * n["Inning pitched"] / 3 + g("strikeouts") * n["Strikeout (pitcher)"] + part(v["wins-losses"], 0) * n["Win"] + part(sbh, 0) * n["Save"] + part(sbh, 2) * n["Hold"]
-        + g("earnedRuns") * n["Earned run"] + g("hits") * n["Hit allowed"] + g("walks") * n["Walk allowed"];
-    }
-    const h = g("hits"), d = g("doubles"), t = g("triples"), hr = g("homeRuns");
-    return (h - d - t - hr) * n["Single"] + d * n["Double"] + t * n["Triple"] + hr * n["Home run"] + g("runs") * n["Run"] + g("RBIs") * n["RBI"] + g("walks") * n["Walk"] + g("stolenBases") * n["Stolen base"];
-  }
-  // NFL
-  const n = V.NFL;
-  if (group === "K"){
-    const fg = k => part(v[k], 0), att = k => part(v[k], 1);
-    const short = fg("fieldGoalsMade1_19-fieldGoalAttempts1_19") + fg("fieldGoalsMade20_29-fieldGoalAttempts20_29") + fg("fieldGoalsMade30_39-fieldGoalAttempts30_39");
-    const made = part(v["fieldGoalsMade-fieldGoalAttempts"], 0), miss = part(v["fieldGoalsMade-fieldGoalAttempts"], 1) - made + att("extraPointsMade-extraPointAttempts") - fg("extraPointsMade-extraPointAttempts");
-    return short * n["FG 0-39 yds"] + fg("fieldGoalsMade40_49-fieldGoalAttempts40_49") * n["FG 40-49 yds"] + fg("fieldGoalsMade50-fieldGoalAttempts50") * n["FG 50+ yds"]
-      + fg("extraPointsMade-extraPointAttempts") * n["Extra point"] + miss * n["Missed FG or XP"];
-  }
-  return g("passingYards") * n["Passing yard"] + g("passingTouchdowns") * n["Passing TD"] + g("interceptions") * n["Interception"]
-    + (g("rushingYards") + g("receivingYards")) * n["Rushing / receiving yard"] + (g("rushingTouchdowns") + g("receivingTouchdowns")) * n["Rushing / receiving TD"]
-    + g("receptions") * n["Reception"] + g("fumblesLost") * n["Fumble lost"];
-}
+const gamePoints = (sport, group, v) => E.gamePoints(sport, group, v);
 // ESPN season label for a game date: NFL 2026 = Sep 2026-Feb 2027; NBA/NHL 2027 = Oct 2026-Jun 2027.
 function seasonOf(sport, ds){
   const y = +ds.slice(0, 4), m = +ds.slice(5, 7);
