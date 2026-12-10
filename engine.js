@@ -25,25 +25,28 @@ const MLB_WITH_C = [["C",1,["C"]],["INF",2,["1B","2B","3B","SS","DH"]],
    SLOTS / kickers-package / catcher-slot rules above. */
 const NBA_ALL = ["PG","SG","SF","PF","C"], NHL_F = ["C","LW","RW"], HIT = ["C","1B","2B","3B","SS","OF","DH"];
 const FORMATS = {
-  NFL: { k:    { label: "QB · RB×2 · WR×3 · TE · FLEX×2 · K", note: "FLEX: RB/WR/TE",
+  NFL: { k:    { sd: 0.93, label: "QB · RB×2 · WR×3 · TE · FLEX×2 · K", note: "FLEX: RB/WR/TE",
                  slots: [["QB",1,["QB"]],["RB",2,["RB"]],["WR",3,["WR"]],["TE",1,["TE"]],["FLEX",2,["RB","WR","TE"]],["K",1,["K"]]] },
-         flex: { label: "QB · RB×2 · WR×3 · TE · FLEX×3", note: "FLEX: RB/WR/TE. No kickers.",
+         flex: { sd: 0.97, label: "QB · RB×2 · WR×3 · TE · FLEX×3", note: "FLEX: RB/WR/TE. No kickers.",
                  slots: [["QB",1,["QB"]],["RB",2,["RB"]],["WR",3,["WR"]],["TE",1,["TE"]],["FLEX",3,["RB","WR","TE"]]] } },
-  NBA: { g3:   { label: "G×3 · F/C×3 · FLEX×4", note: "FLEX: any position",
+  NBA: { g3:   { sd: 1.085, label: "G×3 · F/C×3 · FLEX×4", note: "FLEX: any position",
                  slots: [["G",3,["PG","SG"]],["F/C",3,["SF","PF","C"]],["FLEX",4,NBA_ALL]] },
-         g4:   { label: "G×4 · F×4 · C×2", note: "",
+         g4:   { sd: 0.639, label: "G×4 · F×4 · C×2", note: "",
                  slots: [["G",4,["PG","SG"]],["F",4,["SF","PF"]],["C",2,["C"]]] } },
-  NHL: { f6:   { label: "F×6 · D×3 · G", note: "F: C/LW/RW",
+  NHL: { f6:   { sd: 0.811, label: "F×6 · D×3 · G", note: "F: C/LW/RW",
                  slots: [["F",6,NHL_F],["D",3,["D"]],["G",1,["G"]]] },
-         f5:   { label: "F×5 · D×3 · G×2", note: "F: C/LW/RW",
+         f5:   { sd: 0.865, label: "F×5 · D×3 · G×2", note: "F: C/LW/RW",
                  slots: [["F",5,NHL_F],["D",3,["D"]],["G",2,["G"]]] },
-         flex: { label: "F×3 · D×2 · G · FLEX×4", note: "FLEX: any skater, no goalies",
+         flex: { sd: 1.067, label: "F×3 · D×2 · G · FLEX×4", note: "FLEX: any skater, no goalies",
                  slots: [["F",3,NHL_F],["D",2,["D"]],["G",1,["G"]],["FLEX",4,["C","LW","RW","D"]]] } },
-  MLB: { pos:  { label: "C · 1B · 2B · 3B · SS · OF×3 · P×2", note: "A DH can fill any hitter slot",
+  MLB: { pos:  { sd: 1.098, label: "C · 1B · 2B · 3B · SS · OF×3 · P×2", note: "A DH can fill any hitter slot",
                  slots: [["C",1,["C","DH"]],["1B",1,["1B","DH"]],["2B",1,["2B","DH"]],["3B",1,["3B","DH"]],["SS",1,["SS","DH"]],["OF",3,["OF","DH"]],["P",2,["P"]]] },
-         inf:  { label: "OF×3 · IF×4 · P×3", note: "IF: C/1B/2B/3B/SS; a DH counts as IF",
+         inf:  { sd: 1.488, label: "OF×3 · IF×4 · P×3", note: "IF: C/1B/2B/3B/SS; a DH counts as IF",
                  slots: [["OF",3,["OF"]],["IF",4,["C","1B","2B","3B","SS","DH"]],["P",3,["P"]]] } },
 };
+/* sd: each format's spread between teams relative to the older default lineups (measured on
+   simulated 12-team calendar-year leagues, then tuned so each sport lands near 25%). Divisors scale by it so every sport still
+   decides about a quarter of the title whatever lineups a league picks. */
 const FMT_DEFAULT = { NFL: "k", NBA: "g3", NHL: "f6", MLB: "pos" };
 const fmtOf = (settings, sp) => settings && settings.fmt ? (FORMATS[sp][settings.fmt[sp]] ? settings.fmt[sp] : FMT_DEFAULT[sp]) : null;
 // Does this league start a kicker? (format leagues: the NFL format; older leagues: the kickers package)
@@ -761,6 +764,10 @@ const DIVISOR = {
 const KICKER_DIV = 1.08;
 function divisorFor(sport, settings){
   const d = DIVISOR[settings.calendar || "C"][sport];
+  if (settings && settings.fmt){
+    if (sport === "NFL") return d;
+    return +(d * FORMATS[sport][fmtOf(settings, sport)].sd / FORMATS.NFL[fmtOf(settings, "NFL")].sd).toFixed(2);
+  }
   return sport !== "NFL" && hasK(settings) ? +(d * KICKER_DIV).toFixed(2) : d;
 }
 function multFor(sport, settings){ return 1 / divisorFor(sport, settings); }
