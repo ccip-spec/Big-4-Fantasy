@@ -426,17 +426,17 @@ tr.me td{background:var(--accent-soft)!important}
 
 /* needs tracker under the clock */
 .needs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:-4px 0 14px}
-.need{display:flex;flex-direction:column;gap:3px;text-align:left;background:var(--surface);border:1px solid var(--rule);border-top:3px solid var(--ink-3);border-radius:8px;padding:7px 9px;cursor:pointer;font-family:inherit;color:var(--ink);min-width:0}
-.need.NFL{border-top-color:var(--nfl)}.need.NBA{border-top-color:var(--nba)}.need.NHL{border-top-color:var(--nhl)}.need.MLB{border-top-color:var(--mlb)}
-.need .nt{display:flex;align-items:center;gap:4px;font-size:11px;font-weight:700;letter-spacing:.05em;color:var(--ink-3)}
-.need .nt img{width:14px;height:14px}
-.need b{font-family:var(--mono);font-size:18px;line-height:1}.need b small{font-size:12px;color:var(--ink-3)}
-.need .bar,.mini-fill .bar{display:block;height:5px;background:var(--surface-3);border-radius:3px;overflow:hidden}
-.need .bar i,.mini-fill .bar i{display:block;height:100%;background:var(--ink-3)}
-.need.NFL .bar i,.mini-fill.NFL .bar i{background:var(--nfl)}.need.NBA .bar i,.mini-fill.NBA .bar i{background:var(--nba)}
-.need.NHL .bar i,.mini-fill.NHL .bar i{background:var(--nhl)}.need.MLB .bar i,.mini-fill.MLB .bar i{background:var(--mlb)}
-.need .no{font-size:11px;color:var(--bad);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.need.full .no{color:var(--good)}.need.bench .no{color:var(--ink-3)}
+.needc{display:flex;flex-direction:column;gap:3px;text-align:left;background:var(--surface);border:1px solid var(--rule);border-top:3px solid var(--ink-3);border-radius:8px;padding:7px 9px;cursor:pointer;font-family:inherit;color:var(--ink);min-width:0}
+.needc.NFL{border-top-color:var(--nfl)}.needc.NBA{border-top-color:var(--nba)}.needc.NHL{border-top-color:var(--nhl)}.needc.MLB{border-top-color:var(--mlb)}
+.needc .nt{display:flex;align-items:center;gap:4px;font-size:11px;font-weight:700;letter-spacing:.05em;color:var(--ink-3)}
+.needc .nt img{width:14px;height:14px}
+.needc b{font-family:var(--mono);font-size:18px;line-height:1}.needc b small{font-size:12px;color:var(--ink-3)}
+.needc .bar,.mini-fill .bar{display:block;height:5px;background:var(--surface-3);border-radius:3px;overflow:hidden}
+.needc .bar i,.mini-fill .bar i{display:block;height:100%;background:var(--ink-3)}
+.needc.NFL .bar i,.mini-fill.NFL .bar i{background:var(--nfl)}.needc.NBA .bar i,.mini-fill.NBA .bar i{background:var(--nba)}
+.needc.NHL .bar i,.mini-fill.NHL .bar i{background:var(--nhl)}.needc.MLB .bar i,.mini-fill.MLB .bar i{background:var(--mlb)}
+.needc .no{font-size:11px;color:var(--bad);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.needc.full .no{color:var(--good)}.needc.bench .no{color:var(--ink-3)}
 .mini-fill{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center;min-width:70px}
 .mini-fill b{font-family:var(--mono);font-size:12px}
 .needs-t td small{display:block;font-size:10.5px}
@@ -516,3 +516,123 @@ tr.me td{background:var(--accent-soft)!important}
   .rec2{padding:8px 10px;gap:8px}
   .rec2 .hint{display:none}
 }
+
+/* ===================== v4: Big 4 identity — broadcast/scoreboard look, flat, no bubbles ===================== */
+:root{ --d:'Barlow',-apple-system,'Helvetica Neue',Arial,sans-serif; --m:'Barlow',-apple-system,'Helvetica Neue',Arial,sans-serif; --cond:'Barlow Condensed','Arial Narrow',Arial,sans-serif;
+  --ground:#F3F2EF; --surface:#FFFFFF; --surface-2:#F0EFEC; --surface-3:#E4E2DD; --rule:#E0DED8; --rule-strong:#C9C6BE;
+  --ink:#0A0A0A; --ink-2:#45443F; --ink-3:#7C7A73; --accent:#0A0A0A; --accent-ink:#FFFFFF; --accent-soft:#ECEAE5;
+  --nfl:#B4530A; --nba:#5B3FC4; --nhl:#0B7A80; --mlb:#3F7A16; --radius:0px; --shadow:none }
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --ground:#000000; --surface:#0A0A0A; --surface-2:#141414; --surface-3:#1E1E1E; --rule:#202020; --rule-strong:#333333;
+  --ink:#FFFFFF; --ink-2:#C2C2C2; --ink-3:#8A8A8A; --accent:#FFFFFF; --accent-ink:#000000; --accent-soft:#171717;
+  --nfl:#F08A3C; --nba:#A792FF; --nhl:#3FC6CC; --mlb:#8DCB52; --nfl-soft:#1E140B; --nba-soft:#16112A; --nhl-soft:#0A1E1F; --mlb-soft:#121C0A;
+  --gold:#E8C454; --gold-soft:#1C170A; --bronze-soft:#1F120A; --silver-soft:#161616; --good:#7BD37F; --warn:#E3A54A; --bad:#FF7A6B; --shadow:none }}
+:root[data-theme="dark"]{
+  --ground:#000000; --surface:#0A0A0A; --surface-2:#141414; --surface-3:#1E1E1E; --rule:#202020; --rule-strong:#333333;
+  --ink:#FFFFFF; --ink-2:#C2C2C2; --ink-3:#8A8A8A; --accent:#FFFFFF; --accent-ink:#000000; --accent-soft:#171717;
+  --nfl:#F08A3C; --nba:#A792FF; --nhl:#3FC6CC; --mlb:#8DCB52; --nfl-soft:#1E140B; --nba-soft:#16112A; --nhl-soft:#0A1E1F; --mlb-soft:#121C0A;
+  --gold:#E8C454; --gold-soft:#1C170A; --bronze-soft:#1F120A; --silver-soft:#161616; --good:#7BD37F; --warn:#E3A54A; --bad:#FF7A6B; --shadow:none }
+body{font-family:var(--d);font-size:15px}
+h1,h2,h3,.brand,.lghead h1{font-family:var(--cond);text-transform:uppercase;letter-spacing:.02em}
+h1{font-weight:800}h2{font-weight:700;font-size:21px}h3{font-family:var(--cond);font-size:13px;letter-spacing:.12em}
+/* brand stripe: the four leagues */
+.topbar{box-shadow:none;border-bottom:none;background:var(--surface)}
+.topbar::after{content:"";display:block;height:4px;background:linear-gradient(90deg,var(--nfl) 0 25%,var(--nba) 25% 50%,var(--nhl) 50% 75%,var(--mlb) 75% 100%)}
+.brand{font-size:22px;font-weight:800;letter-spacing:.01em}
+.brandmark{gap:1px}.brandmark i{border-radius:0}
+.phase{background:none;color:var(--ink-3);font-family:var(--cond);text-transform:uppercase;letter-spacing:.1em;font-size:13px;padding:0}
+.themebtn{border-radius:0;background:none;border:1px solid var(--rule-strong)}
+/* flat surfaces, hard edges */
+.panel,.lcard,.rsport,.tw,.plist,.kpi,.sc,.fmtbox,.optcard,.needc,.modal-card,.claimbox,.note,.lockbar,.warnbar,.rec2,.cele-card{border-radius:0!important;box-shadow:none!important}
+button.act,a.act,button.mini,select,input[type=text],input[type=number],input[type=search],input[type=password],input[type=datetime-local],.chatin input{border-radius:0!important}
+button.act,a.act{font-family:var(--cond);text-transform:uppercase;letter-spacing:.08em;font-size:14px;font-weight:700}
+button.mini{font-family:var(--cond);text-transform:uppercase;letter-spacing:.06em;font-size:12.5px;font-weight:700}
+button.act.primary,a.act.primary,button.draft{background:var(--ink)!important;color:var(--ground)!important;border-color:var(--ink)!important}
+button.act.danger{border-color:var(--bad);color:var(--bad)}
+th{font-family:var(--cond);font-size:12.5px;letter-spacing:.1em}
+td.big,.big{font-family:var(--cond);font-size:17px}
+/* sport marks: logo + name in the league's color, no badge */
+.lg{background:none!important;border:none!important;padding:0!important;border-radius:0!important;font-family:var(--cond);font-size:14px;font-weight:700;letter-spacing:.06em;gap:5px}
+.lg.NFL{color:var(--nfl)}.lg.NBA{color:var(--nba)}.lg.NHL{color:var(--nhl)}.lg.MLB{color:var(--mlb)}
+.lg img{width:18px;height:18px}
+.inj{background:none!important;padding:0;font-family:var(--cond);font-size:12px;letter-spacing:.06em;color:var(--bad)}.inj.q{color:var(--warn)}
+.tag.pro{background:none;color:var(--gold);font-family:var(--cond);text-transform:uppercase;letter-spacing:.06em}
+.own{font-family:var(--cond);text-transform:uppercase;letter-spacing:.06em;font-size:13px}
+/* headshots: square card crop with a sport-colored base, like a trading card */
+.hs{border-radius:4px;border:none;border-bottom:3px solid var(--ink-3);background:var(--surface-2)}
+.hs.NFL{border-color:var(--nfl)}.hs.NBA{border-color:var(--nba)}.hs.NHL{border-color:var(--nhl)}.hs.MLB{border-color:var(--mlb)}
+.hs.lgx{border-radius:6px;border-bottom-width:5px;width:92px;height:92px}
+/* tabs and filters: underlined text, no pills */
+nav.tabs button,.subtabs button,.pc-tabs button{font-family:var(--cond);text-transform:uppercase;letter-spacing:.08em;font-size:15px;font-weight:700}
+nav.tabs button[aria-selected="true"],.subtabs button[aria-selected="true"],.pc-tabs button[aria-selected="true"]{border-bottom:3px solid var(--ink)}
+.chips{gap:2px}
+.chips button,.seg button{border:none!important;border-bottom:3px solid transparent!important;border-radius:0!important;background:none!important;color:var(--ink-3)!important;
+  font-family:var(--cond);text-transform:uppercase;letter-spacing:.08em;font-size:14px;font-weight:700;padding:6px 10px}
+.chips button[aria-pressed="true"],.seg button[aria-pressed="true"]{color:var(--ink)!important;border-bottom-color:var(--ink)!important}
+.chips button[data-sp="NFL"][aria-pressed="true"],.chips button[data-rsp="NFL"][aria-pressed="true"]{border-bottom-color:var(--nfl)!important}
+.chips button[data-sp="NBA"][aria-pressed="true"],.chips button[data-rsp="NBA"][aria-pressed="true"]{border-bottom-color:var(--nba)!important}
+.chips button[data-sp="NHL"][aria-pressed="true"],.chips button[data-rsp="NHL"][aria-pressed="true"]{border-bottom-color:var(--nhl)!important}
+.chips button[data-sp="MLB"][aria-pressed="true"],.chips button[data-rsp="MLB"][aria-pressed="true"]{border-bottom-color:var(--mlb)!important}
+.seg{border:none;border-bottom:1px solid var(--rule);border-radius:0;gap:2px}
+/* the clock is a scoreboard in either theme */
+.clockbar{background:#050505;color:#fff;border:none;border-top:4px solid;border-image:linear-gradient(90deg,var(--nfl) 0 25%,var(--nba) 25% 50%,var(--nhl) 50% 75%,var(--mlb) 75% 100%) 1;animation:none}
+.clockbar .hint,.clockbar .sub{color:#9a9a9a}
+.clockbar .t{font-family:var(--cond);font-size:46px;font-weight:700;letter-spacing:.04em;color:#FFD54A}
+.clockbar .t.late{color:#FF5A4A}
+.clockbar .side b{font-family:var(--cond);text-transform:uppercase;letter-spacing:.04em;font-size:22px;color:#fff}
+.clockbar.me{box-shadow:inset 0 0 0 2px #FFD54A!important}
+.youup{border-radius:0;background:#FFD54A;color:#000;font-family:var(--cond);font-size:13px;letter-spacing:.14em}
+.clockbar.done{text-align:left}
+/* needs: scoreboard cells */
+.needc{border:1px solid var(--rule);border-top-width:4px}
+.needc b{font-family:var(--cond);font-size:26px;font-weight:700}
+.needc .nt{font-family:var(--cond);font-size:13px;letter-spacing:.1em}
+.needc .bar,.mini-fill .bar{border-radius:0;height:4px}
+/* stat strip instead of boxes */
+.ranks{gap:0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);margin-bottom:12px;flex-wrap:wrap}
+.rk{background:none!important;border-radius:0!important;border-right:1px solid var(--rule);padding:8px 16px 8px 0;margin-right:16px;text-align:left;min-width:0}
+.rk:last-child{border-right:none}
+.rk b{font-family:var(--cond);font-size:30px;font-weight:700;line-height:1}
+.rk span{font-family:var(--cond);font-size:12px;letter-spacing:.1em}
+/* player card: name plate */
+.modal-card{border-top:none}
+.pc-top{background:var(--surface)!important;border-bottom:1px solid var(--rule)!important;border-left:8px solid var(--ink-3)}
+.pc-top.NFL{border-left-color:var(--nfl)}.pc-top.NBA{border-left-color:var(--nba)}.pc-top.NHL{border-left-color:var(--nhl)}.pc-top.MLB{border-left-color:var(--mlb)}
+.pc-top h2{font-size:32px;font-weight:800;line-height:1}
+.pc-stats tr.cur td{background:var(--surface-2)!important;font-weight:700}
+.pc-stats tr.cur td:first-child{box-shadow:inset 4px 0 0 var(--ink)}
+/* grades: a letter, not a badge */
+.grade{background:none!important;font-family:var(--cond);font-size:26px;font-weight:800;padding:0;min-width:0;border-radius:0}
+.grade.gA{color:var(--good)}.grade.gB{color:var(--ink)}.grade.gC{color:var(--warn)}.grade.gD{color:var(--bad)}
+/* home cards: league stripe on top */
+.lcard{border-top:4px solid var(--ink)}
+.lcard .nm{font-family:var(--cond);font-size:22px;text-transform:uppercase;letter-spacing:.02em}
+.lcard .badge{background:none!important;border-radius:0;font-family:var(--cond);letter-spacing:.12em;color:var(--ink-3)}
+.lcard .badge.mock{color:var(--gold)}
+.lcard.new{border-top-style:dashed}
+/* chat: a press-box feed, not bubbles */
+.msg,.msg.mine{align-self:stretch;max-width:100%;background:none!important;color:var(--ink)!important;border-radius:0!important;border-left:3px solid var(--rule-strong);padding:4px 10px}
+.msg.mine{border-left-color:var(--ink)}.msg.cm{border:none;border-left:3px solid var(--gold)}
+.msg .mh b{font-family:var(--cond);text-transform:uppercase;letter-spacing:.06em;font-size:14px}
+/* transactions */
+.txrow{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--rule);font-size:14px}
+.txrow:last-child{border-bottom:none}
+.txrow small{display:block;font-size:12px;color:var(--ink-3)}
+.txrow.pend{background:linear-gradient(90deg,var(--surface-2),transparent)}
+.txk{font-family:var(--cond);font-weight:800;text-transform:uppercase;letter-spacing:.1em;font-size:14px;color:var(--ink-3)}
+.txk.add{color:var(--good)}.txk.drop{color:var(--bad)}.txk.trade{color:var(--gold)}
+/* misc */
+.rec2{background:var(--surface)!important;border:1px solid var(--rule);border-left:6px solid var(--ink)}
+.rec2 .lbl{color:var(--ink);font-family:var(--cond);font-size:14px}
+.lockbar{border-left:6px solid var(--bad)}.warnbar{border-left:6px solid var(--warn)}
+.medal{border-radius:0;background:none!important;font-family:var(--cond);font-size:13px}
+.m1{color:var(--gold)}.m2{color:var(--silver)}.m3{color:var(--bronze)}
+.bottomnav button{font-family:var(--cond);text-transform:uppercase;letter-spacing:.06em;font-size:12px}
+.bottomnav button[aria-selected="true"]{color:var(--ink);box-shadow:inset 0 3px 0 var(--ink)}
+.kpi b{font-family:var(--cond);font-size:30px}
+tr.me td{background:var(--accent-soft)!important}
+tr.me td:first-child{box-shadow:inset 4px 0 0 var(--ink)}
+.cele-card h2{font-size:40px}
+.optcard:has(input:checked){border-color:var(--ink);background:var(--surface-2)}
+a[data-card]{color:inherit;text-decoration:none;font-weight:600;border-bottom:1px solid var(--rule-strong)}
+a[data-card]:hover{border-bottom-color:var(--ink)}
