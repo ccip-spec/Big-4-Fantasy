@@ -25,7 +25,7 @@ const SHOTS = process.env.SHOTS || "";
   await p.fill("#chat-in", "Welcome to the league"); await p.click("#chat-send"); await p.waitForTimeout(700);
   const t2 = await page(); await t2.goto(BASE + "#/join/" + codes[1]); await t2.waitForSelector(".clockbar");
   await t2.waitForTimeout(1200);
-  ck("chat badge for unread", /1/.test(await t2.textContent("nav.tabs")), await t2.textContent("nav.tabs"));
+  ck("draft room: chat beside latest picks", (await t2.$$(".catchup .cu-chat #chat-list .msg")).length === 1 && !!(await t2.$(".catchup .cu-picks")), await t2.innerHTML(".catchup").catch(() => "no catchup"));
   await t2.click('nav.tabs [data-tab="chat"]'); await t2.waitForSelector(".msg");
   ck("other team sees the message", /Welcome to the league/.test(await t2.textContent("#chat-list")));
   await t2.fill("#chat-in", "Bring it"); await t2.click("#chat-send"); await t2.waitForTimeout(500);
@@ -57,13 +57,14 @@ const SHOTS = process.env.SHOTS || "";
   if (SHOTS) await t1.screenshot({ path: SHOTS + "/moves.png", fullPage: true });
   // with a spot opening, a claim can go in without a drop
   await t1.goto(BASE + `#/league/${lid}/players`); await t1.waitForSelector("[data-claim]");
-  await t1.click("[data-claim]"); await t1.waitForSelector("#cl-go");
+  await (await t1.$$("[data-claim]"))[3].click(); await t1.waitForSelector("#cl-go");   // a different player from the $7 claim
   ck("claim form offers 'Nobody (open roster spot)'", (await t1.$eval("#cl-drop", s => s.options[0].value)) === "");
   await t1.click("#cl-go"); await t1.waitForTimeout(800);
   ck("add-only claim stored", sql(`select count(*) from claims where league_id='${lid}' and slot=0 and status='pending' and drop_id=''`) === "1");
   // run waivers a couple of weeks from now: the add-only claim goes through into the opened spot
   await require("../scripts/transactions.js").run(await rpc("job_leagues"), Date.now() + 14 * 864e5);
-  ck("waiver job processes the add-only claim", sql(`select status from claims where league_id='${lid}' and slot=0 and drop_id=''`).split("\n").includes("won"), sql(`select status, note from claims where league_id='${lid}' and slot=0`));
+  const _aoc = sql(`select status from claims where league_id='${lid}' and slot=0 and coalesce(drop_id, '') = ''`); 
+  ck("waiver job processes the add-only claim", _aoc.split("\n").includes("won"), sql(`select status, note from claims where league_id='${lid}' and slot=0`));
   // game log tab (needs ESPN from this browser)
   await t1.goto(BASE + `#/league/${lid}/players`); await t1.waitForSelector("#rs-t tbody tr");
   await t1.click("#rs-t tbody tr:first-child .pl"); await t1.waitForSelector('[data-ctab="log"]'); await t1.click('[data-ctab="log"]');
