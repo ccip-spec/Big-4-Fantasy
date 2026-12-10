@@ -150,7 +150,8 @@ create or replace function ql_clock(lid uuid) returns json language plpgsql stab
 declare lg leagues; np int;
 begin
   select * into lg from leagues where id = lid;
-  select count(*) into np from picks where league_id = lid and kind = 'player';
+  -- "after" coach bonus: the coach rounds are part of the order, so every pick counts
+  select count(*) into np from picks where league_id = lid and (kind = 'player' or lg.settings->>'coachMode' = 'after');
   if np >= array_length(lg.plan, 1) then return json_build_object('slot', null, 'np', np, 'done', true); end if;
   return json_build_object('slot', lg.plan[np + 1], 'np', np, 'done', false);
 end $$;
@@ -236,7 +237,7 @@ $$;
 -- positions); with the coaches package it earns that team a free coach pick in that sport.
 create or replace function ql_insert_pick(lid uuid, p_slot int, p_player text, p_auto boolean, p_expect int, p_completes text)
 returns json language plpgsql security definer set search_path = quad as $$
-declare lg leagues; n int; ck json; sp text := split_part(p_player, ':', 1);
+declare lg leagues; n int; ck json; sp text := split_part(p_player, ':', 1); nmain int;
 begin
   select * into lg from leagues where id = lid for update;
   if not found then raise exception 'No such league.'; end if;
@@ -245,12 +246,28 @@ begin
   if (ck->>'done')::boolean then raise exception 'The draft is over.'; end if;
   if (ck->>'slot')::int <> p_slot then raise exception 'It is not your pick.'; end if;
   if p_player is null or length(p_player) > 120 or p_player !~ '^(NFL|NBA|NHL|MLB):' then raise exception 'Bad player.'; end if;
+  -- "after" coach bonus: once the main rounds are done, the remaining rounds are coach picks, one per sport
+  if lg.settings->>'coachMode' = 'after' then
+    nmain := coalesce((lg.settings->>'mainPicks')::int, array_length(lg.plan, 1) - 4 * (lg.settings->>'teams')::int);
+    if (ck->>'np')::int >= nmain then
+      if p_player not like '%:coach:%' then raise exception 'These are the coach rounds: pick a coach.'; end if;
+      if exists (select 1 from picks where league_id = lid and slot = p_slot and kind = 'coach' and player_id like sp || ':%') then
+        raise exception 'You already have a % coach.', sp; end if;
+      if exists (select 1 from picks where league_id = lid and player_id = p_player) then raise exception 'That coach was already taken.'; end if;
+      select count(*) into n from picks where league_id = lid;
+      insert into picks (league_id, n, slot, player_id, auto, kind) values (lid, n, p_slot, p_player, p_auto, 'coach');
+      insert into holdings (league_id, slot, player_id, since, until, how) values (lid, p_slot, p_player, null, null, 'draft');
+      update leagues set clock_from = now() where id = lid;
+      return json_build_object('ok', true, 'n', n);
+    end if;
+    if p_player like '%:coach:%' then raise exception 'Coaches are picked in the rounds after the main draft.'; end if;
+  end if;
   if p_player like '%:coach:%' then raise exception 'Coaches are free picks you get when you fill a lineup.'; end if;
   if exists (select 1 from picks where league_id = lid and player_id = p_player) then raise exception 'He was already taken.'; end if;
   select count(*) into n from picks where league_id = lid;
   insert into picks (league_id, n, slot, player_id, auto, kind, earns) values (lid, n, p_slot, p_player, p_auto, 'player', case when p_completes = sp then sp end);
   insert into holdings (league_id, slot, player_id, since, until, how) values (lid, p_slot, p_player, null, null, 'draft');
-  if coalesce((lg.settings->>'coaches')::boolean, false) and p_completes = sp
+  if coalesce((lg.settings->>'coaches')::boolean, false) and coalesce(lg.settings->>'coachMode', 'earned') = 'earned' and p_completes = sp
      and not exists (select 1 from picks where league_id = lid and slot = p_slot and kind = 'coach' and player_id like sp || ':%')
      and not exists (select 1 from jsonb_array_elements(lg.owed) o where (o->>'slot')::int = p_slot and o->>'sport' = sp)
      and (select count(*) from picks where league_id = lid and slot = p_slot and kind = 'player' and player_id like sp || ':%') >= 9 then
@@ -468,7 +485,9 @@ begin
   if exists (select 1 from holdings where league_id = lid and how <> 'draft') then raise exception 'Moves have been made since the draft; undo is closed.'; end if;
   delete from picks where league_id = lid and n = last.n;
   delete from holdings where league_id = lid and player_id = last.player_id and how = 'draft';
-  if last.kind = 'coach' then            -- the coach pick is owed again, in its original place in line
+  if last.kind = 'coach' and (select settings->>'coachMode' from leagues where id = lid) = 'after' then
+    update leagues set clock_from = now() where id = lid;   -- a coach round pick: just back on the clock
+  elsif last.kind = 'coach' then         -- the coach pick is owed again, in its original place in line
     select * into earn from picks where league_id = lid and slot = last.slot and earns = split_part(last.player_id, ':', 1);
     update leagues set owed = (select jsonb_agg(o order by (o->>'n')::int) from jsonb_array_elements(owed || jsonb_build_array(
       jsonb_build_object('slot', last.slot, 'sport', split_part(last.player_id, ':', 1), 'n', earn.n, 'at', now()))) o) where id = lid;
