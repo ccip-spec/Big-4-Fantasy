@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Quad League</title>
+<meta name="description" content="Year-long best-ball fantasy league across NFL, NBA, NHL and MLB.">
+<meta name="theme-color" content="#1F3F6E">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Quad League">
+<link rel="stylesheet" href="style.css">
+<style>
+body{padding-top:env(safe-area-inset-top,0px)}
+.clock{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline}
+.clock b.t{font-family:var(--mono);font-size:22px;font-weight:600}
+.clock.me{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.clock.late b.t{color:var(--bad)}
+.codes td{font-family:var(--mono)}
+.qrow{display:grid;grid-template-columns:22px 1fr auto;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--rule);font-size:13.5px}
+.qrow:last-child{border-bottom:none}
+.err{color:var(--bad);font-size:13px}
+.copy{cursor:pointer}
+input[type=datetime-local]{font-family:var(--m);font-size:13px;background:var(--surface);color:var(--ink);border:1px solid var(--rule-strong);border-radius:3px;padding:7px 9px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--ground);padding:10px 16px;border-radius:4px;font-size:13px;z-index:20;max-width:90vw}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1><a href="#/" style="color:inherit;text-decoration:none">Quad League</a></h1>
+  <span class="team" id="h-team"></span>
+  <span class="spacer"></span>
+  <span class="phase" id="h-phase">Loading</span>
+</header>
+<div id="cfg-missing" class="panel hidden" style="border-color:var(--bad)"><b>Not connected to a database yet.</b>
+  <p style="margin:6px 0 0">Fill in config.js with the Supabase project URL and anon key (see README, step 3).</p></div>
+<main id="view"></main>
+</div>
+<div id="toast" class="toast hidden"></div>
+<script src="config.js"></script>
+<script src="engine.js"></script>
+<script src="pool-data.js"></script>
+<script src="clock.js"></script>
+<script src="weeks.js"></script>
+<script src="league.js"></script>
+<script>
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+</script>
+</body>
+</html>
