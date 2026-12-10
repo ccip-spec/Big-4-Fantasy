@@ -11,40 +11,35 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Quad League">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="style.css">
-<style>
-body{padding-top:env(safe-area-inset-top,0px)}
-.clock{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline}
-.clock b.t{font-family:var(--mono);font-size:22px;font-weight:600}
-.clock.me{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-.clock.late b.t{color:var(--bad)}
-.codes td{font-family:var(--mono)}
-.qrow{display:grid;grid-template-columns:22px 1fr auto;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--rule);font-size:13.5px}
-.qrow:last-child{border-bottom:none}
-.err{color:var(--bad);font-size:13px}
-.copy{cursor:pointer}
-input[type=datetime-local]{font-family:var(--m);font-size:13px;background:var(--surface);color:var(--ink);border:1px solid var(--rule-strong);border-radius:3px;padding:7px 9px}
-.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--ground);padding:10px 16px;border-radius:4px;font-size:13px;z-index:20;max-width:90vw}
-</style>
 </head>
 <body>
+<div class="topbar">
+  <div class="topin">
+    <a href="#/" class="brand"><span class="brandmark" aria-hidden="true"><i class="NFL"></i><i class="NBA"></i><i class="NHL"></i><i class="MLB"></i></span>Quad League</a>
+    <select id="switcher" aria-label="Switch league" class="hidden"></select>
+    <span class="spacer"></span>
+    <a href="#/players" class="toplink" id="top-players">Players</a>
+    <span class="phase" id="h-phase">Loading</span>
+  </div>
+</div>
 <div class="wrap">
-<header>
-  <h1><a href="#/" style="color:inherit;text-decoration:none">Quad League</a></h1>
-  <span class="team" id="h-team"></span>
-  <span class="spacer"></span>
-  <span class="phase" id="h-phase">Loading</span>
-</header>
 <div id="cfg-missing" class="panel hidden" style="border-color:var(--bad)"><b>Not connected to a database yet.</b>
-  <p style="margin:6px 0 0">Fill in config.js with the Supabase project URL and anon key (see README, step 3).</p></div>
+  <p style="margin:6px 0 0">Fill in config.js with the Supabase project URL and publishable key (see README).</p></div>
 <main id="view"></main>
 </div>
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card" id="modal-card"></div></div>
+<div id="celebrate" class="celebrate hidden"><canvas id="confetti"></canvas><div class="cele-card" id="cele-card"></div></div>
 <div id="toast" class="toast hidden"></div>
 <script src="config.js"></script>
 <script src="engine.js"></script>
 <script src="pool-data.js"></script>
 <script src="clock.js"></script>
 <script src="weeks.js"></script>
+<script src="mock.js"></script>
 <script src="league.js"></script>
 <script>
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});

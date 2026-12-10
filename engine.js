@@ -12,14 +12,52 @@ const SLOTS = {
         ["G",1,["PG","SG"]],["F",1,["SF","PF"]],["UTL",3,["PG","SG","SF","PF","C"]]],
   NHL: [["F",3,["C","LW","RW"]],["D",2,["D"]],
         ["UTL",3,["C","LW","RW","D"]],["G",2,["G"]]],
-  MLB: [["INF",3,["C","1B","2B","3B","SS"]],["OF",3,["OF"]],["P",4,["P"]]],
+  MLB: [["INF",3,["C","1B","2B","3B","SS","DH"]],["OF",3,["OF"]],["P",4,["P"]]],
 };
 // Kickers package: a K slot replaces the third FLEX.
 const NFL_WITH_K = [["QB",1,["QB"]],["RB",2,["RB"]],["WR",3,["WR"]],["TE",1,["TE"]],
                     ["FLEX",2,["RB","WR","TE"]],["K",1,["K"]]];
 // Toggle: carve a dedicated catcher slot out of INF.
-const MLB_WITH_C = [["C",1,["C"]],["INF",2,["1B","2B","3B","SS"]],
+const MLB_WITH_C = [["C",1,["C"]],["INF",2,["1B","2B","3B","SS","DH"]],
                     ["OF",3,["OF"]],["P",4,["P"]]];
+/* Lineup formats chosen at league creation (leagues with settings.fmt). Every format
+   starts 10 per sport. Leagues created before formats existed (no settings.fmt) keep the
+   SLOTS / kickers-package / catcher-slot rules above. */
+const NBA_ALL = ["PG","SG","SF","PF","C"], NHL_F = ["C","LW","RW"], HIT = ["C","1B","2B","3B","SS","OF","DH"];
+const FORMATS = {
+  NFL: { k:    { label: "QB · RB×2 · WR×3 · TE · FLEX×2 · K", note: "FLEX: RB/WR/TE",
+                 slots: [["QB",1,["QB"]],["RB",2,["RB"]],["WR",3,["WR"]],["TE",1,["TE"]],["FLEX",2,["RB","WR","TE"]],["K",1,["K"]]] },
+         flex: { label: "QB · RB×2 · WR×3 · TE · FLEX×3", note: "FLEX: RB/WR/TE. No kickers.",
+                 slots: [["QB",1,["QB"]],["RB",2,["RB"]],["WR",3,["WR"]],["TE",1,["TE"]],["FLEX",3,["RB","WR","TE"]]] } },
+  NBA: { g3:   { label: "G×3 · F/C×3 · FLEX×4", note: "FLEX: any position",
+                 slots: [["G",3,["PG","SG"]],["F/C",3,["SF","PF","C"]],["FLEX",4,NBA_ALL]] },
+         g4:   { label: "G×4 · F×4 · C×2", note: "",
+                 slots: [["G",4,["PG","SG"]],["F",4,["SF","PF"]],["C",2,["C"]]] } },
+  NHL: { f6:   { label: "F×6 · D×3 · G", note: "F: C/LW/RW",
+                 slots: [["F",6,NHL_F],["D",3,["D"]],["G",1,["G"]]] },
+         f5:   { label: "F×5 · D×3 · G×2", note: "F: C/LW/RW",
+                 slots: [["F",5,NHL_F],["D",3,["D"]],["G",2,["G"]]] },
+         flex: { label: "F×3 · D×2 · G · FLEX×4", note: "FLEX: any skater, no goalies",
+                 slots: [["F",3,NHL_F],["D",2,["D"]],["G",1,["G"]],["FLEX",4,["C","LW","RW","D"]]] } },
+  MLB: { pos:  { label: "C · 1B · 2B · 3B · SS · OF×3 · P×2", note: "A DH can fill any hitter slot",
+                 slots: [["C",1,["C","DH"]],["1B",1,["1B","DH"]],["2B",1,["2B","DH"]],["3B",1,["3B","DH"]],["SS",1,["SS","DH"]],["OF",3,["OF","DH"]],["P",2,["P"]]] },
+         inf:  { label: "OF×3 · IF×4 · P×3", note: "IF: C/1B/2B/3B/SS; a DH counts as IF",
+                 slots: [["OF",3,["OF"]],["IF",4,["C","1B","2B","3B","SS","DH"]],["P",3,["P"]]] } },
+};
+const FMT_DEFAULT = { NFL: "k", NBA: "g3", NHL: "f6", MLB: "pos" };
+const fmtOf = (settings, sp) => settings && settings.fmt ? (FORMATS[sp][settings.fmt[sp]] ? settings.fmt[sp] : FMT_DEFAULT[sp]) : null;
+// Does this league start a kicker? (format leagues: the NFL format; older leagues: the kickers package)
+const hasK = settings => settings && settings.fmt ? fmtOf(settings, "NFL") === "k" : !!(settings && settings.kickers);
+// Older leagues only: kickers drafted in their own rounds after the main draft.
+const kRounds = settings => !!(settings && !settings.fmt && settings.kickers);
+/* Coach bonus: null (off), "earned" (a free pick the moment you fill a sport's lineup),
+   "after" (after the main draft, a new random order snakes 4 rounds, one coach per sport),
+   "rounds" (sandbox: one round per sport, each in its own random order). */
+function coachMode(settings){
+  if (!settings || !settings.coaches) return null;
+  if (settings.coachMode) return settings.coachMode;
+  return settings.coachEarned ? "earned" : "rounds";
+}
 
 /* Rosters: 10 starters per sport (40 total), plus ONE bench shared across all four
    sports (16, 18 or 20 spots, set at league creation).
@@ -181,7 +219,7 @@ function parseSnapshot(snap){
     const idx = snap.teams && team ? snap.teams[sp].indexOf(team) : -1;   // teams[sp] = clubs[sp] abbreviations, same order
     out[sp].push({ id: `${sp}:${name}`, sport: sp, name, pos: pos.split("/"), ppg: +ppg, gpw: +gpw,
                    twoWay: two === "1", team: team || "", espn: espn || "", teamIdx: idx >= 0 ? idx : undefined,
-                   inj: inj ? (([status, ret, missed]) => ({ status, ret, missed: +missed }))(inj.split("~")) : null,
+                   inj: inj ? (([status, ret, missed, note]) => ({ status, ret: ret || "", missed: +missed || 0, note: note || "" }))(inj.split("~")) : null,
                    av: av !== undefined ? +av : undefined, h: h !== undefined ? +h : undefined, adp: adp ? +adp : null });
   }
   return out;
@@ -284,6 +322,7 @@ function weeklyValue(p){ return p.ppg * p.gpw; }
 
 /* ---------- lineup matcher ---------- */
 function slotTable(sport, settings){
+  const f = fmtOf(settings, sport); if (f) return FORMATS[sport][f].slots;
   if (sport === "MLB" && settings.catcherSlot) return MLB_WITH_C;
   if (sport === "NFL" && settings.kickers) return NFL_WITH_K;
   return SLOTS[sport];
@@ -366,7 +405,8 @@ function fillWeek(roster, sport, week, seed, settings){
   return { total, fills };
 }
 
-/* Best-ball lineup from known points (real scoring): entries [{p, pts}] for one sport.
+/* Best-ball lineup from known points (real scoring): entries [{p, pts, pos?}] for one sport
+   (pos overrides p.pos for that week: a two-way player who didn't pitch has no P).
    Same exact solver as fillWeek. Returns {total, fills:[{slot, player, pts}]}. */
 function lineupFrom(entries, sport, settings){
   const slots = expandSlots(sport, settings), pool = entries.filter(e => e.pts > 0).slice();
@@ -375,7 +415,7 @@ function lineupFrom(entries, sport, settings){
   const n = slots.length, M = pool.length, cost = [];
   for (let i = 0; i < n; i++){
     const row = new Float64Array(M).fill(BLOCK);
-    for (let j = 0; j < M; j++){ const c = pool[j]; if (c.p && c.p.pos.some(x => slots[i].elig.includes(x))) row[j] = -c.pts; }
+    for (let j = 0; j < M; j++){ const c = pool[j]; if (c.p && (c.pos || c.p.pos).some(x => slots[i].elig.includes(x))) row[j] = -c.pts; }
     cost.push(row);
   }
   const asg = hungarian(cost, n, M); let total = 0; const fills = [];
@@ -506,29 +546,60 @@ function makeValuer(pool, settings){
   const games = p => (p.av === undefined ? p.gpw / AVG_GPW[p.sport] : p.av) * expGames(p.sport, settings, Math.max(s0, p.startWeek || 1), p.teamIdx);
   return { weekly, proj, vor, vorBench, repl, ew, games, perGame };
 }
-/* A team's needs across all four sports, for the MAIN draft (kickers come later, in
-   their own rounds, so the K slot never counts as an open main-draft spot). */
+/* A team's needs across all four sports, for the MAIN draft. Open starting slots come
+   from a maximum matching of the roster onto the slots, so a dual-eligible player (a DH,
+   a G/F) never blocks a slot another player could only fill. In older leagues with the
+   kickers package, kickers come later in their own rounds, so K never counts here. */
+function matchSlots(posLists, slots){
+  const owner = new Int16Array(slots.length).fill(-1);
+  const fits = (i, s) => posLists[i].some(q => slots[s].elig.includes(q));
+  const aug = (i, seen) => { for (let s = 0; s < slots.length; s++){ if (seen[s] || !fits(i, s)) continue; seen[s] = 1;
+    if (owner[s] < 0 || aug(owner[s], seen)){ owner[s] = i; return true; } } return false; };
+  let size = 0; for (let i = 0; i < posLists.length; i++) if (aug(i, new Uint8Array(slots.length))) size++;
+  return { owner, size, posLists, slots };
+}
 function rosterState(mine, settings){
-  const need = {}, count = {}, n = {}; let k = 0;
-  for (const sp of SPORTS) need[sp] = needMap(sp, settings);
-  need.NFL.delete("K");
+  const need = {}, count = {}, n = {}, m = {}, lists = {}; let k = 0;
+  const skipK = kRounds(settings);
+  for (const sp of SPORTS) lists[sp] = [];
   for (const p of mine){
     if (p.coach) continue;
-    if (isK(p)){ k++; continue; }
-    consume(need[p.sport], p); n[p.sport] = (n[p.sport] || 0) + 1;
+    if (isK(p) && skipK){ k++; continue; }
+    if (isK(p)) k++;
+    lists[p.sport].push(p.pos); n[p.sport] = (n[p.sport] || 0) + 1;
     for (const q of p.pos) count[p.sport + ":" + q] = (count[p.sport + ":" + q] || 0) + 1;
   }
-  let open = 0; for (const sp of SPORTS) for (const n of need[sp].values()) open += n;
-  return { need, count, n, k, open, required: open };
+  let open = 0;
+  for (const sp of SPORTS){
+    const slots = expandSlots(sp, settings).filter(x => !(skipK && x.name === "K"));
+    m[sp] = matchSlots(lists[sp], slots);
+    need[sp] = new Map();
+    slots.forEach((x, i) => { if (m[sp].owner[i] < 0){ const key = x.elig.slice().sort().join("|"); need[sp].set(key, (need[sp].get(key) || 0) + 1); } });
+    open += slots.length - m[sp].size;
+  }
+  return { need, count, n, k, open, required: open, m };
 }
-// Does p fill an open STARTING slot?
+// Does p fill an open STARTING slot? (would adding him grow the matching)
 function startsFor(p, st){
-  return [...st.need[p.sport].entries()].some(([key, n]) => n > 0 && p.pos.some(x => key.split("|").includes(x)));
+  const M = st.m && st.m[p.sport];
+  if (!M) return [...st.need[p.sport].entries()].some(([key, n]) => n > 0 && p.pos.some(x => key.split("|").includes(x)));
+  if (M.size >= M.slots.length) return false;
+  const owner = Int16Array.from(M.owner), lists = M.posLists.concat([p.pos]), i0 = lists.length - 1;
+  const fits = (i, s) => lists[i].some(q => M.slots[s].elig.includes(q));
+  const aug = (i, seen) => { for (let s = 0; s < M.slots.length; s++){ if (seen[s] || !fits(i, s)) continue; seen[s] = 1;
+    if (owner[s] < 0 || aug(owner[s], seen)){ owner[s] = i; return true; } } return false; };
+  return aug(i0, new Uint8Array(M.slots.length));
+}
+// Open starting slots per sport, as display labels (["NHL G", "MLB C"]).
+function openSlots(st, settings){
+  const out = [];
+  for (const sp of SPORTS){ const M = st.m && st.m[sp]; if (!M) continue; M.slots.forEach((x, i) => { if (M.owner[i] < 0) out.push({ sport: sp, slot: x.name, elig: x.elig }); }); }
+  return out;
 }
 function fillsRequired(p, st, settings){ return startsFor(p, st); }
 // Main draft: no kickers, no coaches, and the team must still be able to fill every slot.
 function canTake(p, st, settings, picksLeft){
-  if (isK(p) || p.coach) return false;
+  if (p.coach || (isK(p) && (kRounds(settings) || !hasK(settings)))) return false;
   return st.required - (startsFor(p, st) ? 1 : 0) <= picksLeft - 1;
 }
 /* A bench player only scores in weeks a starter doesn't, so he is worth a fraction of
@@ -567,13 +638,14 @@ function choosePick(avail, mine, settings, picksLeft, score, bound){
 /* Does adding p fill the last open starting slot of his sport (kickers aside)? Returns the
    sport, else null. Used for earned coach picks. */
 function completesLineup(mine, p, settings){
-  if (!p || p.coach || isK(p)) return null;
-  const open = st => [...st.need[p.sport].values()].reduce((a, b) => a + b, 0);
+  if (!p || p.coach || (isK(p) && kRounds(settings))) return null;
+  const open = st => { const M = st.m[p.sport]; return M.slots.length - M.size; };
   return open(rosterState(mine, settings)) > 0 && open(rosterState(mine.concat([p]), settings)) === 0 ? p.sport : null;
 }
-// Main-draft rounds: every starting slot except K, plus the bench.
-const mainRounds = settings => STARTERS * 4 - (settings.kickers ? 1 : 0) + (settings.bench || BENCH_DEFAULT);
-const roundsFor = settings => mainRounds(settings) + (settings.kickers ? 2 : 0) + (settings.coaches ? 4 : 0);
+// Main-draft rounds: every starting slot (except K in older kickers-package leagues), plus the bench.
+const mainRounds = settings => STARTERS * 4 - (kRounds(settings) ? 1 : 0) + (settings.bench || BENCH_DEFAULT);
+// Rounds shown to people: main rounds, kicker rounds (older leagues) and the 4 coach picks.
+const roundsFor = settings => mainRounds(settings) + (kRounds(settings) ? 2 : 0) + (settings.coaches ? 4 : 0);
 /* The whole pick order: [{t, phase, sport?, round}]. Main rounds snake. Kicker rounds:
    a random order for the first kicker, reversed for the backup. Coach rounds: one per
    sport, each in its own random order, once through. */
@@ -581,14 +653,20 @@ function shuffleTeams(T, rnd){ const a = [...Array(T).keys()]; for (let i = T - 
 function draftPlan(settings, seed){
   const T = settings.teams, plan = [], M = mainRounds(settings); let round = 0;
   for (let r = 0; r < M; r++, round++) for (const t of (r % 2 === 0 ? [...Array(T).keys()] : [...Array(T).keys()].reverse())) plan.push({ t, phase: "main", round });
-  if (settings.kickers){
+  if (kRounds(settings)){
     const o = shuffleTeams(T, mulberry32(hash3(seed, 911, 1)));
     o.forEach(t => plan.push({ t, phase: "K", round })); round++;
     o.slice().reverse().forEach(t => plan.push({ t, phase: "K", round })); round++;
   }
-  // coachEarned (shared leagues): no coach rounds; a team earns a coach pick the moment it fills a sport's lineup
-  if (settings.coaches && !settings.coachEarned) for (const sp of SPORTS){
+  // "earned": no coach rounds; a team earns a free coach pick the moment it fills a sport's lineup
+  const cm = coachMode(settings);
+  if (cm === "rounds") for (const sp of SPORTS){
     shuffleTeams(T, mulberry32(hash3(seed, strHash(sp), 2))).forEach(t => plan.push({ t, phase: "C", sport: sp, round })); round++;
+  }
+  // "after": a new random order snakes 4 rounds; each team takes one coach per sport, any sport order
+  if (cm === "after"){
+    const o = shuffleTeams(T, mulberry32(hash3(seed, 4242, 3)));
+    for (let r = 0; r < 4; r++, round++) (r % 2 === 0 ? o : o.slice().reverse()).forEach(t => plan.push({ t, phase: "C", sport: null, round }));
   }
   return plan;
 }
@@ -619,10 +697,11 @@ function coachEV(c){
   return pm * B.playoffs + (1 - pm) * B.miss + p[2] * B.final + p[1] * B.title + (1 - p[n - 3]) * B.bottom3;
 }
 // Kicker rounds: best kicker by projection. Coach rounds: best expected coach bonus.
-function chooseSpecial(avail, phase, sport, valuer){
+function chooseSpecial(avail, phase, sport, valuer, sports){
+  // sport null (coach rounds after the draft): any sport in `sports` (the ones this team has no coach for yet)
   let b = null, bv = -Infinity;
   for (const p of avail){
-    if (phase === "K" ? !isK(p) : !(p.coach && p.sport === sport)) continue;
+    if (phase === "K" ? !isK(p) : !(p.coach && (sport ? p.sport === sport : (!sports || sports.includes(p.sport))))) continue;
     const v = phase === "K" ? valuer.proj(p) : coachEV(p);
     if (v > bv){ bv = v; b = p; }
   }
@@ -656,7 +735,7 @@ function draftLeague(pool, settings, seed, noiseOf = () => 1, coaches = []){
   for (const slot of plan){
     const t = slot.t; let pk;
     if (slot.phase === "main"){ pk = choosePick(all.filter(p => !taken.has(p.id)), teams[t], settings, M - made[t], scorers[t], bound); made[t]++; }
-    else pk = chooseSpecial((slot.phase === "K" ? all : coaches).filter(p => !taken.has(p.id)), slot.phase, slot.sport, valuer);
+    else pk = chooseSpecial((slot.phase === "K" ? all : coaches).filter(p => !taken.has(p.id)), slot.phase, slot.sport, valuer, SPORTS.filter(sp => !teams[t].some(x => x.coach && x.sport === sp)));
     if (!pk) continue;
     taken.add(pk.id); teams[t].push(pk);
   }
@@ -682,7 +761,7 @@ const DIVISOR = {
 const KICKER_DIV = 1.08;
 function divisorFor(sport, settings){
   const d = DIVISOR[settings.calendar || "C"][sport];
-  return sport !== "NFL" && settings.kickers ? +(d * KICKER_DIV).toFixed(2) : d;
+  return sport !== "NFL" && hasK(settings) ? +(d * KICKER_DIV).toFixed(2) : d;
 }
 function multFor(sport, settings){ return 1 / divisorFor(sport, settings); }
 function equalize(raw, sport, settings){ return raw * multFor(sport, settings); }
@@ -762,7 +841,7 @@ function balanceCheck(pool, settings, n){
    lexical environment and is NOT a property of window, so another script reading
    `window.SPORTS` would get undefined. Hang one namespace object instead. */
 const QuadEngine = {
-  SPORTS, SLOTS, MLB_WITH_C, NFL_WITH_K, STARTERS, BENCH_OPTIONS, BENCH_DEFAULT, required, isK, CALENDARS, SCALE, DIVISOR, divisorFor,
+  SPORTS, SLOTS, MLB_WITH_C, NFL_WITH_K, FORMATS, FMT_DEFAULT, fmtOf, hasK, kRounds, coachMode, openSlots, matchSlots, STARTERS, BENCH_OPTIONS, BENCH_DEFAULT, required, isK, CALENDARS, SCALE, DIVISOR, divisorFor,
   mulberry32, hash3, strHash, gauss, weeklyScore, slotTable, expandSlots,
   hungarian, fillWeek, lineupFrom, weekRange, isLive, annualRaw, needMap,
   consume, equalize, weeklyValue, scaleFor,
