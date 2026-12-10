@@ -102,7 +102,7 @@ def position(sp, raw):
     if raw in ("SP", "RP", "P"): return "P"
     if raw in ("LF", "CF", "RF", "OF"): return "OF"
     if raw in ("C", "1B", "2B", "3B", "SS"): return raw
-    if raw in ("DH", "TWP"): return "1B" if raw == "DH" else "P"
+    if raw in ("DH", "TWP"): return "DH" if raw == "DH" else "P"
     return None
 
 # ESPN sometimes renames a club's abbreviation (Utah: UTAH -> UTA). Map by club name onto the
@@ -162,7 +162,7 @@ def build_sport(sp):
         if not p["team"] or p["team"] not in TEAMS[sp]: continue
         two = sp == "MLB" and p["GH"] >= 40 and p["GP"] >= 8
         pitcher = sp == "MLB" and not two and p["GP"] >= 3 and p["GH"] < 20
-        if two:      p.update(pos="P", P=p["PH"] + p["PP"], Gw=p["GH"])        # Ohtani: both lines score; hitting games set availability
+        if two:      p.update(pos=("1B" if p["posH"] in (None, "DH", "P") else p["posH"]) + "/P", P=p["PH"] + p["PP"], Gw=p["GH"])   # Ohtani: 1B/P, both lines score; P-eligible only in weeks he pitches
         elif pitcher: p.update(pos="P", P=p["PP"], Gw=p["GP"])
         else:
             if not p["posH"] or p["GH"] <= 0: continue
@@ -209,7 +209,8 @@ def injuries():
                 for l in a.get("links", []):
                     m = m or re.search(r"/id/(\d+)", l.get("href", ""))
                 if not m: continue
-                out[(sp, m.group(1))] = {"status": i.get("status", ""), "comment": (i.get("longComment") or i.get("shortComment") or ""), "date": (i.get("date") or "")[:10]}
+                out[(sp, m.group(1))] = {"status": i.get("status", ""), "comment": (i.get("longComment") or i.get("shortComment") or ""), "date": (i.get("date") or "")[:10],
+                                         "ret": ((i.get("details") or {}).get("returnDate") or "")[:10], "short": (i.get("shortComment") or "")[:220]}
     return out
 def missed_share(sp, inj):
     st, c = inj["status"], inj["comment"].lower()
@@ -260,7 +261,7 @@ def coach_name(sp, team_id, season):
 KEEP = {"NFL": {"QB": 40, "RB": 80, "WR": 105, "TE": 38, "K": 32},
         "NBA": {"PG/SG": 120, "SG/SF": 20, "SF/PF": 100, "PF/C": 20, "C": 50},
         "NHL": {"C": 90, "LW": 60, "RW": 60, "D": 85, "G": 50},
-        "MLB": {"C": 26, "1B": 34, "2B": 24, "3B": 24, "SS": 26, "OF": 70, "P": 130}}
+        "MLB": {"C": 26, "1B": 30, "2B": 24, "3B": 24, "SS": 26, "OF": 70, "DH": 10, "P": 130, "1B/P": 2, "OF/P": 2, "2B/P": 2, "3B/P": 2, "SS/P": 2, "C/P": 2}}
 def main():
     with ThreadPoolExecutor(4) as ex: built = dict(zip(SPORTS, ex.map(build_sport, SPORTS)))
     INJ = injuries(); print("injury reports:", len(INJ), flush=True)
@@ -270,10 +271,12 @@ def main():
         # injuries
         for p in players:
             i = INJ.get((sp, p["id"]))
-            if not i: continue
+            if not i or i["status"] in ("", "Active"): continue
             miss = missed_share(sp, i)
+            # every listed injury shows on the site (status, expected return, note); only real absences change the projection
+            note = i["short"].replace("|", "/").replace("~", "-").replace("\n", " ")
+            p["inj"] = f'{i["status"]}~{i["ret"]}~{miss:.2f}~{note}'
             if miss <= 0: continue
-            p["inj"] = f'{i["status"]}~~{miss:.2f}'
             for k in ("gpw", "av", "h"): p[k] *= (1 - miss)
             p["wv"] = p["ppg"] * p["gpw"]
         # ADP: within a position group, the i-th player by ADP is pulled toward the i-th best model value
