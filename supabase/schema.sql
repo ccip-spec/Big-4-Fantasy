@@ -103,6 +103,23 @@ create table if not exists trades (
   decided_at timestamptz,
   done_at timestamptz
 );
+create table if not exists admin_secrets (code text primary key);   -- the site admin: sees and can delete every league
+create table if not exists chat (
+  id bigserial primary key,
+  league_id uuid references leagues on delete cascade,
+  slot int,
+  who text not null,
+  msg text not null,
+  at timestamptz not null default now()
+);
+create index if not exists chat_league on chat (league_id, id);
+create table if not exists adp_mock (                                -- human picks from mock drafts, for ADP
+  id bigserial primary key,
+  player_id text not null,
+  n int not null,
+  teams int not null,
+  at timestamptz not null default now()
+);
 create table if not exists week_scores (
   league_id uuid references leagues on delete cascade,
   week int not null,
@@ -125,6 +142,9 @@ alter table writeins enable row level security;
 alter table claims enable row level security;
 alter table trades enable row level security;
 alter table week_scores enable row level security;
+alter table admin_secrets enable row level security;
+alter table chat enable row level security;
+alter table adp_mock enable row level security;
 
 -- 8-character codes without look-alike characters (no 0/O, 1/I/L).
 create or replace function ql_code() returns text language sql volatile as $$
@@ -185,7 +205,8 @@ end $$;
 create or replace function whoami(p_code text) returns json language sql stable security definer set search_path = quad as $$
   select coalesce(
     (select json_build_object('league_id', league_id, 'slot', slot, 'commish', false) from team_secrets where code = upper(trim(p_code))),
-    (select json_build_object('league_id', league_id, 'slot', null, 'commish', true) from league_secrets where commish_code = upper(trim(p_code))))
+    (select json_build_object('league_id', league_id, 'slot', null, 'commish', true) from league_secrets where commish_code = upper(trim(p_code))),
+    (select json_build_object('admin', true) from admin_secrets where code = upper(trim(p_code))))
 $$;
 
 -- Everything the site shows. Waiver bids stay private until processed.
@@ -583,3 +604,102 @@ grant execute on function create_league(text, jsonb, int[], numeric, boolean, ti
   submit_claim(text, text, text, int), cancel_claim(text, bigint), propose_trade(text, int, text[], text[]), answer_trade(text, bigint, text),
   commish_codes(text), commish_update(text, jsonb), commish_undo(text), commish_pick(text, text, int, text), commish_trade(text, bigint, text) to anon, authenticated;
 grant execute on function league_rev(uuid) to anon, authenticated;
+
+
+-- ---------- league chat ----------
+create or replace function chat_post(p_code text, p_msg text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code); lid uuid; nm text; m text := left(trim(coalesce(p_msg, '')), 500);
+begin
+  if m = '' then raise exception 'Type a message.'; end if;
+  if s.code is not null then lid := s.league_id; select name into nm from teams where league_id = lid and slot = s.slot;
+  else lid := ql_commish(p_code); nm := 'Commissioner'; end if;
+  if lid is null then raise exception 'Unknown code.'; end if;
+  if (select count(*) from chat where league_id = lid and at > now() - interval '1 minute') >= 30 then raise exception 'Slow down a little.'; end if;
+  insert into chat (league_id, slot, who, msg) values (lid, s.slot, nm, m);
+  return json_build_object('ok', true);
+end $$;
+create or replace function chat_list(p_league uuid, p_after bigint) returns json language sql stable security definer set search_path = quad as $$
+  select coalesce(json_agg(json_build_object('id', id, 'slot', slot, 'who', who, 'msg', msg, 'at', at) order by id), '[]')
+  from (select * from chat where league_id = p_league and id > coalesce(p_after, 0) order by id desc limit 200) x
+$$;
+
+-- ---------- draft order (commissioner, before the first pick) ----------
+create or replace function commish_set_order(p_code text, p_order int[], p_plan int[]) returns json
+language plpgsql security definer set search_path = quad as $$
+declare lid uuid := ql_commish(p_code); lg leagues; T int;
+begin
+  if lid is null then raise exception 'Not the commissioner code.'; end if;
+  select * into lg from leagues where id = lid for update;
+  if exists (select 1 from picks where league_id = lid) then raise exception 'The draft has started; the order is locked.'; end if;
+  T := (lg.settings->>'teams')::int;
+  if array_length(p_order, 1) <> T or (select array_agg(x order by x) from unnest(p_order) x) <> (select array_agg(i) from generate_series(0, T - 1) i) then
+    raise exception 'Bad draft order.'; end if;
+  if array_length(p_plan, 1) <> array_length(lg.plan, 1)
+     or (select array_agg(x order by x) from unnest(p_plan) x) <> (select array_agg(x order by x) from unnest(lg.plan) x) then raise exception 'Bad draft order.'; end if;
+  update leagues set plan = p_plan, settings = jsonb_set(settings, '{order}', to_jsonb(p_order)) where id = lid;
+  return json_build_object('ok', true);
+end $$;
+
+-- ---------- deleting a league ----------
+create or replace function commish_delete_league(p_code text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare lid uuid := ql_commish(p_code);
+begin
+  if lid is null then raise exception 'Not the commissioner code.'; end if;
+  delete from leagues where id = lid;                 -- everything else goes with it (on delete cascade)
+  return json_build_object('ok', true);
+end $$;
+
+-- ---------- site admin ----------
+create or replace function ql_admin(p_code text) returns boolean language sql stable security definer set search_path = quad as $$
+  select exists (select 1 from admin_secrets where code = upper(trim(p_code)))
+$$;
+create or replace function admin_leagues(p_code text) returns json
+language plpgsql security definer set search_path = quad as $$
+begin
+  if not ql_admin(p_code) then raise exception 'Not the admin code.'; end if;
+  return (select coalesce(json_agg(json_build_object('id', l.id, 'name', l.name, 'created', l.created_at, 'teams', (l.settings->>'teams')::int, 'draft_start', l.draft_start,
+      'picks', (select count(*) from picks p where p.league_id = l.id), 'total', array_length(l.plan, 1), 'commish_code', s.commish_code,
+      'team_names', (select json_agg(name order by slot) from teams t where t.league_id = l.id)) order by l.created_at desc), '[]')
+    from leagues l join league_secrets s on s.league_id = l.id);
+end $$;
+create or replace function admin_delete_league(p_code text, p_league uuid) returns json
+language plpgsql security definer set search_path = quad as $$
+begin
+  if not ql_admin(p_code) then raise exception 'Not the admin code.'; end if;
+  delete from leagues where id = p_league;
+  return json_build_object('ok', true);
+end $$;
+
+-- ---------- ADP: where players actually go ----------
+-- Real leagues: every pick a person made (auto-picks left out). Mock drafts: the picks people
+-- made themselves, sent in when a mock finishes. Pick numbers are scaled to a 12-team draft.
+create or replace function adp_record(p_picks jsonb) returns json
+language plpgsql security definer set search_path = quad as $$
+begin
+  if jsonb_array_length(p_picks) > 80 then raise exception 'Too many picks.'; end if;
+  insert into adp_mock (player_id, n, teams)
+    select r->>'id', (r->>'n')::int, (r->>'teams')::int from jsonb_array_elements(p_picks) r
+    where r->>'id' ~ '^(NFL|NBA|NHL|MLB):' and r->>'id' not like '%:coach:%' and (r->>'n')::int between 1 and 2000 and (r->>'teams')::int between 2 and 16;
+  return json_build_object('ok', true);
+end $$;
+create or replace function adp_board() returns json language sql stable security definer set search_path = quad as $$
+  select coalesce(json_agg(json_build_object('id', id, 'adp', round(avg_pick, 1), 'n', cnt)), '[]') from (
+    select id, avg(pick) avg_pick, count(*) cnt from (
+      select p.player_id id, (p.n + 1) * 12.0 / (l.settings->>'teams')::int pick from picks p join leagues l on l.id = p.league_id where p.kind = 'player' and not p.auto
+      union all
+      select player_id, n * 12.0 / teams from adp_mock where at > now() - interval '120 days') x
+    group by id) y
+$$;
+
+-- ---------- how often a player made a team's lineup ----------
+create or replace function player_hits(p_league uuid, p_player text) returns json language sql stable security definer set search_path = quad as $$
+  select coalesce(json_agg(json_build_object('slot', slot, 'weeks', c, 'pts', s)), '[]') from (
+    select w.slot, count(*) c, sum((e->>'pts')::numeric) s
+    from week_scores w, jsonb_array_elements(coalesce(w.lineup, '[]')) e
+    where w.league_id = p_league and e->>'id' = p_player and (e->>'pts')::numeric > 0 group by w.slot) x
+$$;
+revoke all on function ql_admin(text) from public, anon, authenticated;
+grant execute on function chat_post(text, text), chat_list(uuid, bigint), commish_set_order(text, int[], int[]), commish_delete_league(text),
+  admin_leagues(text), admin_delete_league(text, uuid), adp_record(jsonb), adp_board(), player_hits(uuid, text) to anon, authenticated;
