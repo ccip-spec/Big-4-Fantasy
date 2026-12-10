@@ -1,0 +1,54 @@
+// Transactions test: waiver claims (FAAB competition, cross-sport timing) and a trade, on the drafted "Jobs C" league.
+process.env.SUPABASE_URL = "http://localhost:8790"; process.env.SUPABASE_SERVICE_KEY = "service";
+const { E, W, rpc, leagueModel } = require("../scripts/lib.js"), tx = require("../scripts/transactions.js");
+const anon = async (fn, a) => { const r = await fetch(`http://localhost:8790/rest/v1/rpc/${fn}`, { method: "POST", headers: { "content-type": "application/json", apikey: "dev" }, body: JSON.stringify(a) }); const j = await r.json(); if (!r.ok) throw new Error(j.message); return j; };
+let pass = 0, fail = 0; const ck = (n, ok, info) => { ok ? pass++ : fail++; console.log(`${ok ? "✓" : "✗"} ${n}${ok ? "" : "  [" + info + "]"}`); };
+const iso = t => new Date(t).toISOString();
+(async () => {
+  const J = JSON.parse(require("fs").readFileSync("/tmp/jobs-league.json")), code = s => J.codes[s].code;
+  let lg = (await rpc("job_leagues")).find(l => l.id === J.id); const M = leagueModel(lg);
+  const held = new Set(lg.holdings.map(h => h.id));
+  const fa = sp => M.pool[sp].filter(p => !held.has(p.id) && !E.isK(p)).sort((a, b) => M.val.vor(b) - M.val.vor(a));
+  const benchOf = (slot, sp) => { const mine = lg.holdings.filter(h => h.slot === slot).map(h => M.byId.get(h.id)).filter(p => p.sport === sp);
+    return mine.find(p => E.rosterState(lg.holdings.filter(h => h.slot === slot && h.id !== p.id).map(h => M.byId.get(h.id)), M.settings).required === 0); };
+  const nbaTeams = [0,1,2,3].filter(t => benchOf(t, "NBA")), nflTeam = [0,1,2,3].find(t => benchOf(t, "NFL") && t !== nbaTeams[0] && t !== nbaTeams[1]);
+  console.log("teams with an NBA bench:", nbaTeams.join(","), "· NFL-drop team:", nflTeam);
+  const A = nbaTeams[0], Bt = nbaTeams[1], Ct = nflTeam;
+  const X = fa("NBA")[0], Y = fa("NBA")[1], d1 = benchOf(A, "NBA"), d2 = benchOf(Bt, "NBA"), d3 = benchOf(Ct, "NFL");
+  await anon("submit_claim", { p_code: code(A), p_add: X.id, p_drop: d1.id, p_bid: 10 });
+  await anon("submit_claim", { p_code: code(Bt), p_add: X.id, p_drop: d2.id, p_bid: 20 });
+  await anon("submit_claim", { p_code: code(Ct), p_add: Y.id, p_drop: d3.id, p_bid: 0 });
+  const D = [0,1,2,3].find(t => ![A, Bt, Ct].includes(t)), dD = benchOf(D, "NBA") || benchOf(D, "NFL") || benchOf(D, "NHL") || benchOf(D, "MLB");
+  ck("overbid refused", await anon("submit_claim", { p_code: code(D), p_add: Y.id, p_drop: dD.id, p_bid: 500 }).then(() => false, e => /more than you have/.test(e.message)));
+  ck("claim on a rostered player refused", await anon("submit_claim", { p_code: code(D), p_add: d1.id, p_drop: dD.id, p_bid: 0 }).then(() => false, e => /on a roster/.test(e.message)));
+  const mine = await anon("my_team", { p_code: code(A) }); ck("pending claim shows in my_team", mine.claims.length === 1 && mine.claims[0].add === X.id, JSON.stringify(mine.claims));
+  // trade: team 1 NHL bench player for team 4 NHL bench player
+  const nhl = [0,1,2,3].filter(t => benchOf(t, "NHL")), P = nhl[0], Q = nhl[1], g1 = benchOf(P, "NHL"), g4 = benchOf(Q, "NHL");
+  await anon("propose_trade", { p_code: code(P), p_to: Q, p_give: [g1.id], p_get: [g4.id] });
+  ck("uneven trade refused", await anon("propose_trade", { p_code: code(P), p_to: Q, p_give: [g1.id], p_get: [] }).then(() => false, e => /same number/.test(e.message)));
+  let st = await anon("league_state", { p_league: J.id }); const trade = st.trades[0];
+  ck("only the receiving team can accept", await anon("answer_trade", { p_code: code(P), p_id: trade.id, p_answer: "accept" }).then(() => false, e => /can't do that/.test(e.message)));
+  await anon("answer_trade", { p_code: code(Q), p_id: trade.id, p_answer: "accept" });
+  // nothing is due before the NBA boundary (Monday 00:00 ET after the claims)
+  const created = Date.now(), monday = W.nextBoundary("NBA", created), tuesday = W.nextBoundary("NFL", created);
+  lg = (await rpc("job_leagues")).find(l => l.id === J.id);
+  await tx.run([lg], monday - 60e3); lg = (await rpc("job_leagues")).find(l => l.id === J.id);
+  ck("claims wait for the week to end", lg.claims.length === 3, lg.claims.length);
+  await tx.run([lg], monday + 3600e3); st = await anon("league_state", { p_league: J.id });
+  const c = id => st.claims.find(x => x.add === id && x.slot === id);
+  const won = st.claims.find(x => x.add === X.id && x.status === "won"), lost = st.claims.find(x => x.add === X.id && x.status === "lost");
+  ck("FAAB: higher bid wins", won && won.slot === Bt && lost && lost.slot === A, JSON.stringify(st.claims));
+  ck("FAAB charged", st.teams[Bt].faab === 80 && st.teams[A].faab === 100, st.teams.map(t => t.faab).join(","));
+  const hx = st.holdings.find(h => h.id === X.id), hd2 = st.holdings.find(h => h.id === d2.id);
+  ck("NBA-for-NBA swap happens at Monday 00:00 ET", hx && hx.slot === Bt && +new Date(hx.since) === monday && +new Date(hd2.until) === monday, JSON.stringify([hx, hd2]));
+  const hy = st.holdings.find(h => h.id === Y.id), hd3 = st.holdings.find(h => h.id === d3.id && h.slot === Ct);
+  ck("dropping NFL for NBA waits for MNF (Tuesday 00:00 ET)", hy && +new Date(hy.since) === tuesday && +new Date(hd3.until) === tuesday, JSON.stringify([hy, hd3]));
+  const cal = E.CALENDARS.C, w = W.weekOf(cal, "NBA", W.etDate(monday)), win = W.weekWindow(cal, "NBA", w), next = W.weekWindow(cal, "NBA", w + 1);
+  ck("NBA pickup via NFL drop misses that NBA week, plays the next", !W.heldAll(st.holdings, Ct, Y.id, win.start, win.end) && W.heldAll(st.holdings, Ct, Y.id, next.start, next.end));
+  const nflw = W.weekWindow(cal, "NFL", W.weekOf(cal, "NFL", W.etDate(created)));
+  ck("dropped NFL player still counts through Monday night", W.heldAll(st.holdings, Ct, d3.id, nflw.start, nflw.end));
+  const t1 = st.trades.find(x => x.id === trade.id), hg = st.holdings.filter(h => h.id === g1.id);
+  ck("accepted trade executes at the NHL boundary", t1.status === "done" && hg.some(h => h.slot === Q && +new Date(h.since) === monday), JSON.stringify([t1.status, hg]));
+  ck("can't drop a player already leaving", await anon("submit_claim", { p_code: code(Bt), p_add: fa("NBA")[5].id, p_drop: d2.id, p_bid: 0 }).then(() => false, e => /don't hold/.test(e.message)));
+  console.log(`PASS ${pass} FAIL ${fail}`);
+})().catch(e => { console.error(e); process.exit(1); });
