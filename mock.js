@@ -101,10 +101,13 @@ function rpc(fn, a){
     case "add_writein": { const { m } = byCode(); if (!m.writeins.some(w => w.id === a.p_player.id)) m.writeins.push(a.p_player); save(); return { ok: true }; }
     case "remove_writein": { const { m } = byCode(); if (m.picks.some(p => p.id === a.p_id)) throw new Error("He is on a roster."); m.writeins = m.writeins.filter(w => w.id !== a.p_id); save(); return { ok: true }; }
     case "mock_undo": { const { m } = byCode(); return undoMine(m); }
-    case "mock_restart": { const { m } = byCode(); m.picks = []; m.owed = []; m.draft_start = m.clock_from = new Date().toISOString(); save(); return { ok: true }; }
+    case "chat_list": return [];
+    case "player_hits": return [];
+    case "mock_restart": { const { m } = byCode(); m.picks = []; m.owed = []; m.adpSent = false; m.draft_start = m.clock_from = new Date().toISOString(); save(); return { ok: true }; }
     default: throw new Error("Not available in a mock draft.");
   }
 }
-const list = () => all().map(m => ({ id: m.id, name: m.name, created: m.created, teams: m.settings.teams, me: m.me, picks: m.picks.length, total: m.plan.length, done: done(m), code: codeOf(m), settings: m.settings }));
-root.QuadMock = { create, remove, list, rpc, isMock, codeOf: id => codeOf(get(id)) };
+const list = () => all().map(m => ({ id: m.id, name: m.name, created: m.created, teams: m.settings.teams, me: m.me, picks: m.picks.length, total: m.plan.length, done: done(m), code: codeOf(m), settings: m.settings, adpSent: !!m.adpSent }));
+function setFlag(id, k){ const m = all().find(x => x.id === id); if (m){ m[k] = true; save(); } }
+root.QuadMock = { create, remove, list, rpc, isMock, setFlag, codeOf: id => codeOf(get(id)) };
 })(typeof window !== "undefined" ? window : globalThis);

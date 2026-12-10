@@ -15,6 +15,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="style.css">
+<script>try { const t = JSON.parse(localStorage.getItem("quadleague.theme")); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch(e){}</script>
 </head>
 <body>
 <div class="topbar">
@@ -23,7 +24,9 @@
     <select id="switcher" aria-label="Switch league" class="hidden"></select>
     <span class="spacer"></span>
     <a href="#/players" class="toplink" id="top-players">Players</a>
+    <a href="#/admin" class="toplink hidden" id="top-admin">Admin</a>
     <span class="phase" id="h-phase">Loading</span>
+    <button class="themebtn" id="theme" title="Light / dark" aria-label="Switch light or dark mode">◐</button>
   </div>
 </div>
 <div class="wrap">
@@ -31,6 +34,7 @@
   <p style="margin:6px 0 0">Fill in config.js with the Supabase project URL and publishable key (see README).</p></div>
 <main id="view"></main>
 </div>
+<nav class="bottomnav hidden" id="bottomnav" aria-label="League"></nav>
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card" id="modal-card"></div></div>
 <div id="celebrate" class="celebrate hidden"><canvas id="confetti"></canvas><div class="cele-card" id="cele-card"></div></div>
 <div id="toast" class="toast hidden"></div>

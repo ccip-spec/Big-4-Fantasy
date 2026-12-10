@@ -671,6 +671,9 @@ function draftPlan(settings, seed){
     const o = shuffleTeams(T, mulberry32(hash3(seed, 4242, 3)));
     for (let r = 0; r < 4; r++, round++) (r % 2 === 0 ? o : o.slice().reverse()).forEach(t => plan.push({ t, phase: "C", sport: null, round }));
   }
+  // commissioner's draft order: settings.order[i] = the team that picks i-th in round 1
+  const ord = settings.order;
+  if (Array.isArray(ord) && ord.length === T) for (const x of plan) x.t = ord[x.t];
   return plan;
 }
 /* Coaches: one per club, scoring from the club's finish (BONUS.coach). */
@@ -789,6 +792,51 @@ const NATIVE = {
         ["Inning pitched",2.25],["Strikeout (pitcher)",2],["Win",4],["Save",5],["Hold",2],["Earned run",-2],
         ["Hit allowed",-0.6],["Walk allowed",-0.6]],
 };
+/* Fantasy points for one ESPN game-log line (shared by the scoring job, the research job and
+   the site's game logs). v: stat name -> value as ESPN prints it. */
+const _num = x => { const v = parseFloat(x); return isFinite(v) ? v : 0; };
+const _part = (x, i) => _num(String(x || "").split("-")[i]);
+let _V = null;
+// Fantasy points for one game line, by stat group. Only lines the draft projections also use.
+function gamePoints(sport, group, v){
+  const V = _V || (_V = Object.fromEntries(SPORTS.map(sp => [sp, Object.fromEntries(NATIVE[sp])])));
+  const g = k => _num(v[k]);
+  if (sport === "NBA"){
+    const pts = g("points"), reb = g("totalRebounds"), ast = g("assists"), stl = g("steals"), blk = g("blocks");
+    const dd = [pts, reb, ast, stl, blk].filter(x => x >= 10).length, n = V.NBA;
+    return pts * n["Point"] + _part(v["threePointFieldGoalsMade-threePointFieldGoalsAttempted"], 0) * n["3-pointer made (bonus)"] + reb * n["Rebound"] + ast * n["Assist"]
+      + stl * n["Steal"] + blk * n["Block"] + g("turnovers") * n["Turnover"] + (dd >= 2 ? n["Double-double"] : 0) + (dd >= 3 ? n["Triple-double"] : 0);
+  }
+  if (sport === "NHL"){
+    const n = V.NHL;
+    if (group === "G"){
+      return g("wins") * n["Goalie win"] + g("saves") * n["Save"] + g("goalsAgainst") * n["Goal against"] + g("shutouts") * n["Shutout"] + g("overtimeLosses") * n["OT loss"];
+    }
+    return g("goals") * n["Goal"] + g("assists") * n["Assist"] + g("shotsTotal") * n["Shot on goal"];
+  }
+  if (sport === "MLB"){
+    const n = V.MLB;
+    if (group === "P"){
+      const ip = g("innings"), outs = Math.trunc(ip) * 3 + Math.round((ip - Math.trunc(ip)) * 10), sbh = v["saves-blownSaves-holds"];
+      return outs * n["Inning pitched"] / 3 + g("strikeouts") * n["Strikeout (pitcher)"] + _part(v["wins-losses"], 0) * n["Win"] + _part(sbh, 0) * n["Save"] + _part(sbh, 2) * n["Hold"]
+        + g("earnedRuns") * n["Earned run"] + g("hits") * n["Hit allowed"] + g("walks") * n["Walk allowed"];
+    }
+    const h = g("hits"), d = g("doubles"), t = g("triples"), hr = g("homeRuns");
+    return (h - d - t - hr) * n["Single"] + d * n["Double"] + t * n["Triple"] + hr * n["Home run"] + g("runs") * n["Run"] + g("RBIs") * n["RBI"] + g("walks") * n["Walk"] + g("stolenBases") * n["Stolen base"];
+  }
+  // NFL
+  const n = V.NFL;
+  if (group === "K"){
+    const fg = k => _part(v[k], 0), att = k => _part(v[k], 1);
+    const short = fg("fieldGoalsMade1_19-fieldGoalAttempts1_19") + fg("fieldGoalsMade20_29-fieldGoalAttempts20_29") + fg("fieldGoalsMade30_39-fieldGoalAttempts30_39");
+    const made = _part(v["fieldGoalsMade-fieldGoalAttempts"], 0), miss = _part(v["fieldGoalsMade-fieldGoalAttempts"], 1) - made + att("extraPointsMade-extraPointAttempts") - fg("extraPointsMade-extraPointAttempts");
+    return short * n["FG 0-39 yds"] + fg("fieldGoalsMade40_49-fieldGoalAttempts40_49") * n["FG 40-49 yds"] + fg("fieldGoalsMade50-fieldGoalAttempts50") * n["FG 50+ yds"]
+      + fg("extraPointsMade-extraPointAttempts") * n["Extra point"] + miss * n["Missed FG or XP"];
+  }
+  return g("passingYards") * n["Passing yard"] + g("passingTouchdowns") * n["Passing TD"] + g("interceptions") * n["Interception"]
+    + (g("rushingYards") + g("receivingYards")) * n["Rushing / receiving yard"] + (g("rushingTouchdowns") + g("receivingTouchdowns")) * n["Rushing / receiving TD"]
+    + g("receptions") * n["Reception"] + g("fumblesLost") * n["Fumble lost"];
+}
 const NOT_SCORED = {
   NFL: "100/300-yard game bonuses need game logs, which ESPN's season feed doesn't have, so the sandbox can't score them.",
   NBA: "",
@@ -855,7 +903,7 @@ const QuadEngine = {
   PLAYOFF_N, prepareLeague, bracketOrder, rankP, mainRounds, draftPlan, coachesFrom, coachResult, coachEV, chooseSpecial, coachPayWeek,
   replacementLevels, vorOf, depthCap, choosePick, botScorer, draftLeague, scoringLive,
   effWeeks, expGames, gamesFor, loadCalendars, weekOfDate, outWeeks, AVG_GPW, makeValuer, rosterState, startsFor, fillsRequired, canTake, fitValue, roundsFor, completesLineup, BENCH_FACTOR,
-  multFor, NATIVE, POST, postInfo, aliveTeams, teamOf, parseSnapshot, TEAMS_IN, NOT_SCORED, scoringTable, BONUS, allFourWeeks, balanceCheck, balanceLeague,
+  gamePoints, multFor, NATIVE, POST, postInfo, aliveTeams, teamOf, parseSnapshot, TEAMS_IN, NOT_SCORED, scoringTable, BONUS, allFourWeeks, balanceCheck, balanceLeague,
 };
 if (typeof window !== "undefined") window.QuadEngine = QuadEngine;
 if (typeof module !== "undefined") module.exports = QuadEngine;
