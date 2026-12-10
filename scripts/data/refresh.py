@@ -160,7 +160,7 @@ def build_sport(sp):
     out = []
     for p in data.values():
         if not p["team"] or p["team"] not in TEAMS[sp]: continue
-        two = sp == "MLB" and p["GH"] >= 40 and p["GP"] >= 8
+        two = sp == "MLB" and p["GH"] >= 40 and p["GS"] >= 5          # a real two-way player starts games; position players mopping up don't count
         pitcher = sp == "MLB" and not two and p["GP"] >= 3 and p["GH"] < 20
         if two:      p.update(pos=("1B" if p["posH"] in (None, "DH", "P") else p["posH"]) + "/P", P=p["PH"] + p["PP"], Gw=p["GH"])   # Ohtani: 1B/P, both lines score; P-eligible only in weeks he pitches
         elif pitcher: p.update(pos="P", P=p["PP"], Gw=p["GP"])
