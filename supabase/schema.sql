@@ -36,8 +36,12 @@ create table if not exists teams (
   queue text[] not null default '{}',
   watch text[] not null default '{}',
   faab int not null default 0,         -- FAAB dollars left (FAAB waivers only)
+  owner text,                          -- the person's full name
+  avatar_v int not null default 0,     -- bumps when the picture changes (the picture itself is in avatars)
   primary key (league_id, slot)
 );
+alter table teams add column if not exists owner text;
+alter table teams add column if not exists avatar_v int not null default 0;
 create table if not exists team_secrets (
   code text primary key,
   league_id uuid not null,
@@ -110,9 +114,11 @@ create table if not exists chat (
   slot int,
   who text not null,
   msg text not null,
-  at timestamptz not null default now()
+  at timestamptz not null default now(),
+  media bigint                         -- a picture or GIF in chat_media
 );
 create index if not exists chat_league on chat (league_id, id);
+alter table chat add column if not exists media bigint;
 create table if not exists adp_mock (                                -- human picks from mock drafts, for ADP
   id bigserial primary key,
   player_id text not null,
@@ -217,7 +223,7 @@ create or replace function league_state(p_league uuid) returns json language sql
                  'pause_overnight', pause_overnight, 'draft_start', draft_start, 'clock_from', clock_from, 'paused', paused, 'owed', owed)
                from leagues where id = p_league),
     -- an auto-drafting team's queue is shared with league members' browsers so any of them can make its pick
-    'teams', (select coalesce(json_agg(json_build_object('slot', slot, 'name', name, 'auto', auto, 'faab', faab, 'aq', case when auto <> 'off' then queue end) order by slot), '[]') from teams where league_id = p_league),
+    'teams', (select coalesce(json_agg(json_build_object('slot', slot, 'name', name, 'owner', owner, 'av', avatar_v, 'auto', auto, 'faab', faab, 'aq', case when auto <> 'off' then queue end) order by slot), '[]') from teams where league_id = p_league),
     'picks', (select coalesce(json_agg(json_build_object('n', n, 'slot', slot, 'id', player_id, 'at', made_at, 'auto', auto, 'kind', kind) order by n), '[]') from picks where league_id = p_league),
     -- during the draft, rosters are just the picks, so holdings are only sent once it's over (keeps polling light)
     'holdings', case when ql_done(p_league) then (select coalesce(json_agg(json_build_object('slot', slot, 'id', player_id, 'since', since, 'until', until, 'how', how)), '[]') from holdings where league_id = p_league) else '[]'::json end,
@@ -238,7 +244,7 @@ create or replace function league_rev(p_league uuid) returns text language sql s
     (select count(*) from writeins where league_id = p_league),
     (select count(*) || ':' || coalesce(max(updated_at)::text, '') from week_scores where league_id = p_league),
     (select concat_ws(',', name, clock_hours, pause_overnight, draft_start, clock_from, paused, owed::text) from leagues where id = p_league),
-    (select string_agg(concat_ws(',', name, auto, faab), ';' order by slot) from teams where league_id = p_league)))
+    (select string_agg(concat_ws(',', name, auto, faab, owner, avatar_v), ';' order by slot) from teams where league_id = p_league)))
 $$;
 -- One team's lineup detail for a week (kept out of league_state to keep it small).
 create or replace function week_detail(p_league uuid, p_week int) returns json language sql stable security definer set search_path = quad as $$
@@ -613,20 +619,27 @@ grant execute on function league_rev(uuid) to anon, authenticated;
 
 
 -- ---------- league chat ----------
-create or replace function chat_post(p_code text, p_msg text) returns json
+drop function if exists chat_post(text, text);
+create or replace function chat_post(p_code text, p_msg text, p_media text default null) returns json
 language plpgsql security definer set search_path = quad as $$
-declare s team_secrets := ql_team(p_code); lid uuid; nm text; m text := left(trim(coalesce(p_msg, '')), 500);
+declare s team_secrets := ql_team(p_code); lid uuid; nm text; m text := left(trim(coalesce(p_msg, '')), 500); mid bigint;
 begin
-  if m = '' then raise exception 'Type a message.'; end if;
+  if m = '' and p_media is null then raise exception 'Type a message.'; end if;
   if s.code is not null then lid := s.league_id; select name into nm from teams where league_id = lid and slot = s.slot;
   else lid := ql_commish(p_code); nm := 'Commissioner'; end if;
   if lid is null then raise exception 'Unknown code.'; end if;
   if (select count(*) from chat where league_id = lid and at > now() - interval '1 minute') >= 30 then raise exception 'Slow down a little.'; end if;
-  insert into chat (league_id, slot, who, msg) values (lid, s.slot, nm, m);
+  if p_media is not null then
+    if p_media !~ '^data:image/(jpeg|png|gif|webp);base64,[A-Za-z0-9+/=]+$' then raise exception 'That file isn''t a picture or GIF.'; end if;
+    if length(p_media) > 4200000 then raise exception 'That file is too big (3 MB max).'; end if;
+    if (select count(*) from chat_media where league_id = lid and at > now() - interval '1 hour') >= 60 then raise exception 'Too many pictures this hour.'; end if;
+    insert into chat_media (league_id, mime, data) values (lid, substring(p_media from '^data:([a-z/]+);'), p_media) returning id into mid;
+  end if;
+  insert into chat (league_id, slot, who, msg, media) values (lid, s.slot, nm, m, mid);
   return json_build_object('ok', true);
 end $$;
 create or replace function chat_list(p_league uuid, p_after bigint) returns json language sql stable security definer set search_path = quad as $$
-  select coalesce(json_agg(json_build_object('id', id, 'slot', slot, 'who', who, 'msg', msg, 'at', at) order by id), '[]')
+  select coalesce(json_agg(json_build_object('id', id, 'slot', slot, 'who', who, 'msg', msg, 'at', at, 'media', media) order by id), '[]')
   from (select * from chat where league_id = p_league and id > coalesce(p_after, 0) order by id desc limit 200) x
 $$;
 
@@ -707,7 +720,7 @@ create or replace function player_hits(p_league uuid, p_player text) returns jso
     where w.league_id = p_league and e->>'id' = p_player and (e->>'pts')::numeric > 0 group by w.slot) x
 $$;
 revoke all on function ql_admin(text) from public, anon, authenticated;
-grant execute on function chat_post(text, text), chat_list(uuid, bigint), commish_set_order(text, int[], int[]), commish_delete_league(text),
+grant execute on function chat_post(text, text, text), chat_list(uuid, bigint), commish_set_order(text, int[], int[]), commish_delete_league(text),
   admin_leagues(text), admin_delete_league(text, uuid), adp_record(jsonb), adp_board(), player_hits(uuid, text) to anon, authenticated;
 
 
@@ -754,3 +767,64 @@ begin
 end $$;
 revoke all on function ql_roster_count(uuid, int) from public, anon, authenticated;
 grant execute on function drop_player(text, text), cancel_drop(text, text) to anon, authenticated;
+
+
+-- ===================== v5: profiles, chat likes and pictures =====================
+alter table teams add column if not exists owner text;
+alter table teams add column if not exists avatar_v int not null default 0;
+alter table chat add column if not exists media bigint;
+create table if not exists avatars (                                   -- one small square picture per team (a data: URL)
+  league_id uuid not null, slot int not null, img text not null,
+  primary key (league_id, slot), foreign key (league_id, slot) references teams on delete cascade);
+create table if not exists chat_media (                                -- pictures and GIFs posted in chat (data: URLs)
+  id bigserial primary key, league_id uuid references leagues on delete cascade, mime text not null, data text not null, at timestamptz not null default now());
+create index if not exists chat_media_league on chat_media (league_id, at);
+create table if not exists chat_likes (                                -- slot -1 = the commissioner
+  msg_id bigint references chat on delete cascade, league_id uuid not null, slot int not null, primary key (msg_id, slot));
+create index if not exists chat_likes_league on chat_likes (league_id, msg_id);
+alter table avatars enable row level security; alter table chat_media enable row level security; alter table chat_likes enable row level security;
+
+-- A team's profile: team name, the person's name, and a picture ('' removes it, null leaves it).
+create or replace function set_profile(p_code text, p_name text, p_owner text, p_avatar text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code);
+begin
+  if s.code is null then raise exception 'Use your team code to edit your profile.'; end if;
+  update teams set name = coalesce(left(nullif(trim(p_name), ''), 28), name),
+                   owner = case when p_owner is null then owner else left(nullif(trim(p_owner), ''), 40) end
+    where league_id = s.league_id and slot = s.slot;
+  if p_avatar = '' then
+    delete from avatars where league_id = s.league_id and slot = s.slot;
+    update teams set avatar_v = avatar_v + 1 where league_id = s.league_id and slot = s.slot;
+  elsif p_avatar is not null then
+    if p_avatar !~ '^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$' then raise exception 'That file isn''t a picture.'; end if;
+    if length(p_avatar) > 120000 then raise exception 'That picture is too big.'; end if;
+    insert into avatars (league_id, slot, img) values (s.league_id, s.slot, p_avatar)
+      on conflict (league_id, slot) do update set img = excluded.img;
+    update teams set avatar_v = avatar_v + 1 where league_id = s.league_id and slot = s.slot;
+  end if;
+  return my_team(p_code);
+end $$;
+create or replace function team_avatars(p_league uuid) returns json language sql stable security definer set search_path = quad as $$
+  select coalesce(json_agg(json_build_object('slot', slot, 'img', img)), '[]') from avatars where league_id = p_league
+$$;
+create or replace function chat_media_get(p_league uuid, p_id bigint) returns text language sql stable security definer set search_path = quad as $$
+  select data from chat_media where league_id = p_league and id = p_id
+$$;
+-- Like / unlike a message (toggles).
+create or replace function chat_like(p_code text, p_msg bigint) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code); lid uuid; sl int;
+begin
+  if s.code is not null then lid := s.league_id; sl := s.slot; else lid := ql_commish(p_code); sl := -1; end if;
+  if lid is null then raise exception 'Unknown code.'; end if;
+  if not exists (select 1 from chat where id = p_msg and league_id = lid) then raise exception 'No such message.'; end if;
+  if exists (select 1 from chat_likes where msg_id = p_msg and slot = sl) then delete from chat_likes where msg_id = p_msg and slot = sl;
+  else insert into chat_likes (msg_id, league_id, slot) values (p_msg, lid, sl); end if;
+  return json_build_object('ok', true);
+end $$;
+create or replace function chat_likes_list(p_league uuid) returns json language sql stable security definer set search_path = quad as $$
+  select coalesce(json_agg(json_build_object('m', msg_id, 's', slot)), '[]') from chat_likes
+  where league_id = p_league and msg_id > coalesce((select max(id) - 400 from chat where league_id = p_league), 0)
+$$;
+grant execute on function set_profile(text, text, text, text), team_avatars(uuid), chat_media_get(uuid, bigint), chat_like(text, bigint), chat_likes_list(uuid) to anon, authenticated;
