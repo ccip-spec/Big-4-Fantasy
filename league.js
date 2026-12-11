@@ -114,7 +114,9 @@ function research(){
 /* Stats follow the league's type: a calendar-year league looks at calendar years (Jan-Dec),
    a season league (NFL to NFL, NFL to World Series) at seasons. */
 const kindOf = S => S && S.calendar === "A" ? "C" : "S";
-const periodsFor = (R, S) => R.periods.filter(k => k[0] === kindOf(S));
+// In a league still on its test year, stats are that year only (the year being replayed).
+const replayPer = S => { const c = E.CALENDARS[S.calendar]; return kindOf(S) + new Date(+new Date((c.start || "2026-12-29") + "T12:00:00Z") - 350 * 864e5).getUTCFullYear(); };
+const periodsFor = (R, S) => { const all = R.periods.filter(k => k[0] === kindOf(S)); if (L && L.st && S === L.settings && isReplay()){ const r = replayPer(S); if (all.includes(r)) return [r]; } return all; };
 const curPeriod = (R, S) => { const ps = periodsFor(R, S || DEFAULT_SETTINGS); return ps[ps.length - 1]; };
 const perLabel = k => k[0] === "C" ? k.slice(1) : k.slice(1) + " season";
 function statSummary(p, st, gp){
@@ -1068,12 +1070,12 @@ function weeksPanel(t){
   if (!weekSel) weekSel = isReplay() ? L.replay.now : Math.min(curWeek(), nWeeks());
   const st = w => t && t.weeks[w] ? (t.open.has(w) ? "live" : "done") : (w === curWeek() && Date.now() + L.skew >= +weekStart(1) ? "live" : "");
   return `<div class="panel"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Weeks</h2></div>
-    <div class="wkstrip" id="wkstrip">${[...Array(nWeeks()).keys()].map(i => i + 1).map(w => `<button data-wk="${w}" class="${st(w)}" aria-pressed="${w === weekSel}"><b>${w}</b><span>${md(weekStart(w))}</span></button>`).join("")}</div>
+    <div class="wkstrip" id="wkstrip">${[...Array(nWeeks()).keys()].map(i => i + 1).map(w => `<button data-wk="${w}" class="${st(w)}" aria-pressed="${w === weekSel}"><span>Wk</span><b>${w}</b></button>`).join("")}</div>
     <div id="wk-body"></div></div>`;
 }
 async function renderWeek(t){
   const w = weekSel, T = L.settings.teams, el = $("wk-body"); if (!el) return;
-  const head = `<div class="wkhead"><b>Week ${w}</b><span>${weekDates(w)}</span><span class="wksp">${liveSports(w).map(sp => lgTag(sp)).join("") || `<span class="pos">No games</span>`}</span></div>`;
+  const head = `<div class="wkhead"><b>Week ${w}</b><span class="wksp">${liveSports(w).map(sp => lgTag(sp)).join("") || `<span class="pos">No games</span>`}</span></div>`;
   const row = t && t.weeks[w];
   if (!row){ el.innerHTML = head + `<p class="hint">${+weekStart(w) > Date.now() + L.skew ? "Not played yet." : "No scores yet."}</p>`; return; }
   el.innerHTML = head + `<p class="hint">Loading…</p>`;
@@ -1095,10 +1097,10 @@ function lineupsHtml(det, tm){
 function teamWeeksHtml(t, tot){
   const T = L.settings.teams, ws = tot ? Object.keys(tot.weeks).map(Number).sort((a, b) => b - a) : [];
   if (!ws.length) return `<div class="panel"><h3>Weekly scores</h3><p class="hint">Week 1 starts ${esc(day(weekStart(1)))}.</p></div>`;
-  return `<div class="panel"><h3>Weekly scores</h3><div class="tw"><table><thead><tr><th>Week</th><th>Dates</th>${SPORTS.map(s => `<th class="n">${lgTag(s)}</th>`).join("")}<th class="n">Total</th><th class="n">Rank</th></tr></thead><tbody>` +
+  return `<div class="panel"><h3>Weekly scores</h3><div class="tw"><table><thead><tr><th>Week</th>${SPORTS.map(s => `<th class="n">${lgTag(s)}</th>`).join("")}<th class="n">Total</th><th class="n">Rank</th></tr></thead><tbody>` +
     ws.map(w => { const r = tot.weeks[w], sum = r[t].reduce((a, b) => a + b, 0), rank = 1 + [...Array(T).keys()].filter(x => r[x].reduce((a, b) => a + b, 0) > sum).length;
-      return `<tr data-tw="${w}" style="cursor:pointer" class="${twOpen === w ? "sel" : ""}"><td><b>${w}</b>${tot.open.has(w) ? ` <span class="pos">live</span>` : ""}</td><td class="pos">${weekDates(w)}</td>${r[t].map(v => `<td class="n">${v ? f1(v) : "·"}</td>`).join("")}<td class="n big">${f1(sum)}</td><td class="n">${ord(rank)}</td></tr>` +
-        (twOpen === w ? `<tr class="lurow"><td colspan="${SPORTS.length + 4}"><div id="tw-det"><p class="hint">Loading…</p></div></td></tr>` : ""); }).join("") + `</tbody></table></div></div>`;
+      return `<tr data-tw="${w}" style="cursor:pointer" class="${twOpen === w ? "sel" : ""}"><td><b>${w}</b>${tot.open.has(w) ? ` <span class="pos">live</span>` : ""}</td>${r[t].map(v => `<td class="n">${v ? f1(v) : "·"}</td>`).join("")}<td class="n big">${f1(sum)}</td><td class="n">${ord(rank)}</td></tr>` +
+        (twOpen === w ? `<tr class="lurow"><td colspan="${SPORTS.length + 3}"><div id="tw-det"><p class="hint">Loading…</p></div></td></tr>` : ""); }).join("") + `</tbody></table></div></div>`;
 }
 function wireTeamWeeks(t){
   document.querySelectorAll("[data-tw]").forEach(r => r.onclick = () => { const w = +r.dataset.tw; twOpen = twOpen === w ? null : w; renderTeam(); });
@@ -1204,6 +1206,33 @@ function renderActivity(){
   document.querySelectorAll("[data-tv]").forEach(b => b.onclick = () => rpc("commish_trade", { p_code: L.cc, p_id: +b.dataset.tv, p_answer: "veto" }).then(() => toast("Trade vetoed."), e => toast(e.message)).then(() => refresh(true)));
 }
 
+/* ---------- scoring methods to compare (standings only; the league itself scores Balanced) ---------- */
+const METHODS = [["bal", "Balanced", "The league's scoring: each sport weighted so it decides about a quarter of the title."],
+  ["raw", "Own scoring", "Every sport at its own values, no weights."],
+  ["equal", "Equal share", "Each sport scaled so it is exactly 25% of all points scored in the league."],
+  ["rank", "Sport ranks", "In each sport, 1st place gets one point per team down to 1 for last; most points wins."],
+  ["wrank", "Weekly ranks", "Every week, in each sport that played, 1st gets one point per team down to 1 for last; summed over the year."]];
+let lgMethod = "bal";
+// per-sport values and totals for one week (w) or the season (w = null), under a method
+function standBy(t, method, w){
+  const T = L.settings.teams, raw = tm => w ? (t.weeks[w] || [])[tm] || [0, 0, 0, 0] : t.bySport[tm];
+  const rankPts = vals => { const o = [...Array(T).keys()].sort((a, b) => vals[b] - vals[a]), out = new Array(T).fill(0);
+    o.forEach((tm, i) => { const tied = o.filter(x => vals[x] === vals[tm]), first = o.indexOf(tied[0]); out[tm] = vals[tm] ? T - first - (tied.length - 1) / 2 : 0; }); return out; };
+  let by;
+  if (method === "raw") by = [...Array(T).keys()].map(tm => raw(tm).map((v, si) => v / E.multFor(SPORTS[si], L.settings)));
+  else if (method === "equal"){ const S = SPORTS.map((sp, si) => [...Array(T).keys()].reduce((a, tm) => a + t.bySport[tm][si], 0)), G = S.reduce((a, b) => a + b, 0) / 4;
+    by = [...Array(T).keys()].map(tm => raw(tm).map((v, si) => S[si] ? v * G / S[si] : 0)); }
+  else if (method === "rank"){ const cols = SPORTS.map((sp, si) => rankPts([...Array(T).keys()].map(tm => raw(tm)[si]))); by = [...Array(T).keys()].map(tm => SPORTS.map((sp, si) => cols[si][tm])); }
+  else if (method === "wrank"){ by = [...Array(T).keys()].map(() => [0, 0, 0, 0]);
+    for (const wk of (w ? [w] : Object.keys(t.weeks).map(Number))) SPORTS.forEach((sp, si) => { const v = [...Array(T).keys()].map(tm => (t.weeks[wk] || [])[tm] ? t.weeks[wk][tm][si] : 0); if (v.some(x => x)) rankPts(v).forEach((x, tm) => by[tm][si] += x); }); }
+  else by = [...Array(T).keys()].map(tm => raw(tm).slice());
+  const total = by.map((r, tm) => r.reduce((a, b) => a + b, 0) + (method === "bal" && !w ? t.weekly[tm] + t.all4[tm] + t.podium[tm] : 0));
+  const sums = SPORTS.map((sp, si) => by.reduce((a, r) => a + r[si], 0)), all = sums.reduce((a, b) => a + b, 0);
+  return { by, total, rank: [...Array(T).keys()].sort((a, b) => total[b] - total[a]), share: sums.map(x => all ? x / all : 0), pts: !["rank", "wrank"].includes(method) };
+}
+const methodBar = () => `<div class="mbar"><span class="pos">Scoring</span><div class="seg">${METHODS.map(([k, l]) => `<button data-mt="${k}" aria-pressed="${k === lgMethod}">${l}</button>`).join("")}</div></div><p class="mdesc">${esc(METHODS.find(m => m[0] === lgMethod)[2])}</p>`;
+const shareRow = (S, cols) => `<tr class="share"><td></td><td>Share of points</td>${S.share.map(x => `<td class="n">${Math.round(100 * x)}%</td>`).join("")}${"<td></td>".repeat(cols)}</tr>`;
+
 /* ---------- league: standings (this week, overall, by sport, by week), draft, rules ---------- */
 let lgView = null;
 function renderLeague(){
@@ -1213,19 +1242,21 @@ function renderLeague(){
   const goTeam = tm => `<a href="javascript:void 0" data-team="${tm}">${tname(tm)}</a>`;
   let body = "";
   if (lgView === "week"){
-    const w = isReplay() ? L.replay.now : Math.max(...Object.keys(t.weeks).map(Number)), row = t.weeks[w] || Array.from({ length: T }, () => [0, 0, 0, 0]);
-    const tot = tm => row[tm].reduce((a, b) => a + b, 0), order = [...Array(T).keys()].sort((a, b) => tot(b) - tot(a));
-    body = `<div class="panel"><div class="wkhead"><b>Week ${w}</b><span>${weekDates(w)}</span>${t.open.has(w) ? `<span class="live">live</span>` : ""}${replayTag()}</div>
+    const w = isReplay() ? L.replay.now : Math.max(...Object.keys(t.weeks).map(Number)), S = standBy(t, lgMethod, w), Sy = standBy(t, lgMethod, null), row = S.by;
+    const tot = tm => S.total[tm], order = S.rank, fmt = v => S.pts ? f1(v) : (Math.round(v * 10) / 10);
+    body = methodBar() + `<div class="panel"><div class="wkhead"><b>Week ${w}</b>${t.open.has(w) ? `<span class="live">live</span>` : ""}${replayTag()}</div>
       <div class="tw"><table><thead><tr><th class="n">#</th><th>Team</th>${SPORTS.map(s => `<th class="n">${lgTag(s)}</th>`).join("")}<th class="n">Week</th><th class="n">Season</th></tr></thead><tbody>` +
-      order.map((tm, i) => `<tr class="${tm === L.me ? "me" : ""}"><td class="n">${i + 1}</td><td>${goTeam(tm)}</td>${row[tm].map(v => `<td class="n">${v ? f1(v) : "·"}</td>`).join("")}<td class="n big">${f1(tot(tm))}</td><td class="n pos">${f0(t.total[tm])} · ${ord(t.rank.indexOf(tm) + 1)}</td></tr>`).join("") + `</tbody></table></div></div>`;
+      order.map((tm, i) => `<tr class="${tm === L.me ? "me" : ""}"><td class="n">${i + 1}</td><td>${goTeam(tm)}</td>${row[tm].map(v => `<td class="n">${v ? fmt(v) : "·"}</td>`).join("")}<td class="n big">${fmt(tot(tm))}</td><td class="n pos">${S.pts ? f0(Sy.total[tm]) : Math.round(Sy.total[tm] * 10) / 10} · ${ord(Sy.rank.indexOf(tm) + 1)}</td></tr>`).join("") + (S.pts ? shareRow(S, 2) : "") + `</tbody></table></div></div>`;
   } else if (lgView === "overall"){
-    body = `<div class="panel"><div class="wkhead"><b>Standings</b><span>through week ${t.last || (isReplay() ? L.replay.now : 0)}</span>${replayTag()}</div>
-      <div class="tw"><table><thead><tr><th class="n">#</th><th>Team</th>${SPORTS.map(s => `<th class="n">${lgTag(s)}</th>`).join("")}<th class="n">Bonus</th><th class="n">Total</th><th class="n">Back</th></tr></thead><tbody>` +
-      t.rank.map((tm, i) => `<tr class="${tm === L.me ? "me" : ""}"><td class="n">${i + 1}</td><td>${goTeam(tm)}</td>${SPORTS.map((sp, si) => `<td class="n">${f0(t.bySport[tm][si])}${t.medals[tm][sp] ? ` <span class="medal m${t.medals[tm][sp]}">${ord(t.medals[tm][sp])}</span>` : ""}</td>`).join("")}
-        <td class="n pos">${f1(t.weekly[tm] + t.all4[tm] + t.podium[tm])}</td><td class="n big">${f0(t.total[tm])}</td><td class="n pos">${i ? "−" + f0(t.total[t.rank[0]] - t.total[tm]) : ""}</td></tr>`).join("") + `</tbody></table></div></div>`;
+    const S = standBy(t, lgMethod, null), bal = lgMethod === "bal", fmt = v => S.pts ? f0(v) : (Math.round(v * 10) / 10);
+    body = methodBar() + `<div class="panel"><div class="wkhead"><b>Standings</b><span>through week ${t.last || (isReplay() ? L.replay.now : 0)}</span>${replayTag()}</div>
+      <div class="tw"><table><thead><tr><th class="n">#</th><th>Team</th>${SPORTS.map(s => `<th class="n">${lgTag(s)}</th>`).join("")}${bal ? `<th class="n">Bonus</th>` : ""}<th class="n">Total</th><th class="n">Back</th></tr></thead><tbody>` +
+      S.rank.map((tm, i) => `<tr class="${tm === L.me ? "me" : ""}"><td class="n">${i + 1}</td><td>${goTeam(tm)}</td>${SPORTS.map((sp, si) => `<td class="n">${fmt(S.by[tm][si])}${bal && t.medals[tm][sp] ? ` <span class="medal m${t.medals[tm][sp]}">${ord(t.medals[tm][sp])}</span>` : ""}</td>`).join("")}
+        ${bal ? `<td class="n pos">${f1(t.weekly[tm] + t.all4[tm] + t.podium[tm])}</td>` : ""}<td class="n big">${fmt(S.total[tm])}</td><td class="n pos">${i ? "−" + fmt(S.total[S.rank[0]] - S.total[tm]) : ""}</td></tr>`).join("") + (S.pts ? shareRow(S, bal ? 3 : 2) : "") + `</tbody></table></div></div>`;
   } else if (lgView === "sport"){
-    body = `<div class="sportst">${SPORTS.map((sp, si) => { const order = [...Array(T).keys()].sort((a, b) => t.bySport[b][si] - t.bySport[a][si]);
-      return `<div class="panel"><div class="wkhead">${lgTag(sp)}${replayTag()}</div><div class="tw"><table><tbody>${order.map((tm, i) => `<tr class="${tm === L.me ? "me" : ""}"><td class="n">${i + 1}</td><td>${goTeam(tm)}</td><td class="n big">${f0(t.bySport[tm][si])}</td></tr>`).join("")}</tbody></table></div></div>`; }).join("")}</div>`;
+    const S = standBy(t, lgMethod, null), fmt = v => S.pts ? f0(v) : (Math.round(v * 10) / 10);
+    body = methodBar() + `<div class="sportst">${SPORTS.map((sp, si) => { const order = [...Array(T).keys()].sort((a, b) => S.by[b][si] - S.by[a][si]);
+      return `<div class="panel"><div class="wkhead">${lgTag(sp)}${S.pts ? `<span>${Math.round(100 * S.share[si])}% of points</span>` : ""}${replayTag()}</div><div class="tw"><table><tbody>${order.map((tm, i) => `<tr class="${tm === L.me ? "me" : ""}"><td class="n">${i + 1}</td><td>${goTeam(tm)}</td><td class="n big">${fmt(S.by[tm][si])}</td></tr>`).join("")}</tbody></table></div></div>`; }).join("")}</div>`;
   } else if (lgView === "weeks"){
     body = weeksPanel(t);
   } else if (lgView === "teams"){
@@ -1235,6 +1266,7 @@ function renderLeague(){
   } else body = rulesHtml();
   $("tab").innerHTML = `<div class="seg lgseg">${views.map(([k, l]) => `<button data-lv="${k}" aria-pressed="${k === lgView}">${l}</button>`).join("")}</div>` + body;
   document.querySelectorAll("[data-lv]").forEach(b => b.onclick = () => { lgView = b.dataset.lv; renderLeague(); });
+  document.querySelectorAll("[data-mt]").forEach(b => b.onclick = () => { lgMethod = b.dataset.mt; renderLeague(); });
   document.querySelectorAll("[data-team]").forEach(a => a.onclick = () => { teamSel = +a.dataset.team; tSport = ""; location.hash = `#/league/${encodeURIComponent(L.id)}/team`; });
   if (lgView === "draft") renderGrid();
   if (lgView === "weeks"){
@@ -1264,7 +1296,7 @@ function thisWeekHtml(t, tot){
   const w = nowWeek(tot), r = tot.weeks[w]; if (!r) return "";
   const T = L.settings.teams, sum = x => r[x].reduce((a, b) => a + b, 0), rank = 1 + [...Array(T).keys()].filter(x => sum(x) > sum(t)).length;
   const srank = si => 1 + [...Array(T).keys()].filter(x => r[x][si] > r[t][si]).length;
-  return `<div class="panel"><div class="wkhead"><b>This week · ${w}</b><span>${weekDates(w)}</span>${tot.open.has(w) ? `<span class="live">live</span>` : ""}</div>
+  return `<div class="panel"><div class="wkhead"><b>This week · week ${w}</b>${tot.open.has(w) ? `<span class="live">live</span>` : ""}</div>
     <div class="twk">${SPORTS.map((sp, si) => `<div class="twc ${sp}"><span>${lgTag(sp)}</span><b>${r[t][si] ? f1(r[t][si]) : "·"}</b><small>${r[t][si] ? ord(srank(si)) + " this week" : "no games"}</small></div>`).join("")}
       <div class="twc"><span>Week total</span><b>${f1(sum(t))}</b><small>${ord(rank)} of ${T}</small></div></div></div>`;
 }
@@ -1458,13 +1490,13 @@ async function cardWeeks(p, X){
   let rows = [];
   if (inL){
     const tot = scoreTotals(), last = nowWeek(tot), owner = L.owner.get(p.id);
-    for (let w = last; w >= 1; w--){ const key = isReplay() ? replayKey(w) : wkKeyOf(+weekStart(w)), pts = wkNative(p.id, key) * m;
+    for (let w = 1; w <= last; w++){ const key = isReplay() ? replayKey(w) : wkKeyOf(+weekStart(w)), pts = wkNative(p.id, key) * m;
       const d = isReplay() ? (L.replay.det[w] || []) : null, hit = d ? d.some(r => r.slot === owner && (r.lineup || []).some(f => f.id === p.id)) : false;
-      rows.push({ lbl: `Week ${w}`, sub: weekDates(w), pts, hit }); }
+      rows.push({ lbl: `Week ${w}`, sub: "", pts, hit }); }
   } else {
-    const a = (window.QuadWeekly.w || {})[p.id]; if (a) for (let i = a.length - 1; i >= 1; i--){ const k = a[0] + i - 1, d = new Date((k * 7 + 5) * 864e5); rows.push({ lbl: md(d), sub: "", pts: a[i] * m }); }
+    const a = (window.QuadWeekly.w || {})[p.id]; if (a) for (let i = 1; i < a.length; i++) rows.push({ lbl: `Week ${i}`, sub: "", pts: a[i] * m });
   }
-  rows = rows.filter((r, i) => r.pts || i < 60);
+
   const mx = Math.max(1, ...rows.map(r => r.pts));
   $("pc-body").innerHTML = rows.length ? `<div class="wkbars">${rows.map(r => `<div class="wkb${r.hit ? " hit" : ""}"><span class="l">${esc(r.lbl)}${r.sub ? `<small>${esc(r.sub)}</small>` : ""}</span><span class="bar"><i style="width:${Math.max(0, 100 * r.pts / mx)}%"></i></span><b>${r.pts ? f1(r.pts) : "·"}</b>${inL ? `<span class="hit">${r.hit ? "Lineup" : ""}</span>` : ""}</div>`).join("")}</div>` : `<p class="hint">No games.</p>`;
 }

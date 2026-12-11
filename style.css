@@ -840,3 +840,7 @@ html,body{overflow-x:hidden}
   .topin .phase{display:none}
   .topin .themebtn{flex:none}
 }
+.mbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px}.mbar .seg{flex-wrap:wrap}
+.mdesc{margin:0 0 12px;color:var(--ink-2);font-size:13px}
+tr.share td{color:var(--ink-3);font-size:12.5px;border-top:2px solid var(--rule-strong)}
+.wkstrip button{min-width:44px}.wkstrip button span{font-size:10px;text-transform:uppercase;letter-spacing:.06em}
