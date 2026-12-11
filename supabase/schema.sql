@@ -107,6 +107,7 @@ create table if not exists trades (
   decided_at timestamptz,
   done_at timestamptz
 );
+create table if not exists pick_owner (league_id uuid references leagues on delete cascade, pick text not null, slot int not null, primary key (league_id, pick));
 create table if not exists admin_secrets (code text primary key);   -- the site admin: sees and can delete every league
 create table if not exists chat (
   id bigserial primary key,
@@ -232,6 +233,7 @@ create or replace function league_state(p_league uuid) returns json language sql
     'trades', (select coalesce(json_agg(json_build_object('id', id, 'from', from_slot, 'to', to_slot, 'give', give, 'get', get, 'status', status, 'note', note, 'at', created_at, 'decided', decided_at) order by created_at desc), '[]')
                from trades where league_id = p_league),
     'writeins', (select coalesce(json_agg(player order by created_at), '[]') from writeins where league_id = p_league),
+    'pickowners', (select coalesce(json_agg(json_build_object('pick', pick, 'slot', slot)), '[]') from pick_owner where league_id = p_league),
     'scores', (select coalesce(json_agg(json_build_object('w', week, 'slot', slot, 'sport', sport, 'pts', pts, 'final', final)), '[]') from week_scores where league_id = p_league))
 $$;
 -- A tiny fingerprint of the league; the site polls this and only downloads league_state when it changes.
@@ -242,6 +244,7 @@ create or replace function league_rev(p_league uuid) returns text language sql s
     (select count(*) || ':' || coalesce(max(processed_at)::text, '') from claims where league_id = p_league and status <> 'pending'),
     (select coalesce(string_agg(id || status, ',' order by id), '') from trades where league_id = p_league),
     (select count(*) from writeins where league_id = p_league),
+    (select count(*) || ':' || coalesce(string_agg(pick || slot, ',' order by pick), '') from pick_owner where league_id = p_league),
     (select count(*) || ':' || coalesce(max(updated_at)::text, '') from week_scores where league_id = p_league),
     (select concat_ws(',', name, clock_hours, pause_overnight, draft_start, clock_from, paused, owed::text) from leagues where id = p_league),
     (select string_agg(concat_ws(',', name, auto, faab, owner, avatar_v), ';' order by slot) from teams where league_id = p_league)))
@@ -828,3 +831,95 @@ create or replace function chat_likes_list(p_league uuid) returns json language 
   where league_id = p_league and msg_id > coalesce((select max(id) - 400 from chat where league_id = p_league), 0)
 $$;
 grant execute on function set_profile(text, text, text, text), team_avatars(uuid), chat_media_get(uuid, bigint), chat_like(text, bigint), chat_likes_list(uuid) to anon, authenticated;
+
+-- ===================== v6: thumbs up/down, uneven trades, tradable draft picks =====================
+alter table chat_likes add column if not exists v smallint not null default 1;     -- 1 = thumbs up, -1 = thumbs down
+-- Next year's draft picks (keeper / dynasty leagues with pick trading). A pick is 'PICK:<season>:<round>:<original slot>';
+-- it belongs to its original team unless a row here says otherwise.
+create table if not exists pick_owner (league_id uuid references leagues on delete cascade, pick text not null, slot int not null, primary key (league_id, pick));
+alter table pick_owner enable row level security;
+
+drop function if exists chat_like(text, bigint);
+create or replace function chat_like(p_code text, p_msg bigint, p_v int default 1) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code); lid uuid; sl int; cur smallint;
+begin
+  if p_v not in (1, -1) then raise exception 'Bad reaction.'; end if;
+  if s.code is not null then lid := s.league_id; sl := s.slot; else lid := ql_commish(p_code); sl := -1; end if;
+  if lid is null then raise exception 'Unknown code.'; end if;
+  if not exists (select 1 from chat where id = p_msg and league_id = lid) then raise exception 'No such message.'; end if;
+  select v into cur from chat_likes where msg_id = p_msg and slot = sl;
+  if cur = p_v then delete from chat_likes where msg_id = p_msg and slot = sl;
+  elsif cur is not null then update chat_likes set v = p_v where msg_id = p_msg and slot = sl;
+  else insert into chat_likes (msg_id, league_id, slot, v) values (p_msg, lid, sl, p_v); end if;
+  return json_build_object('ok', true);
+end $$;
+create or replace function chat_likes_list(p_league uuid) returns json language sql stable security definer set search_path = quad as $$
+  select coalesce(json_agg(json_build_object('m', msg_id, 's', slot, 'v', v)), '[]') from chat_likes
+  where league_id = p_league and msg_id > coalesce((select max(id) - 400 from chat where league_id = p_league), 0)
+$$;
+
+create or replace function ql_pick_owner(lid uuid, pk text) returns int language sql stable security definer set search_path = quad as $$
+  select coalesce((select slot from pick_owner where league_id = lid and pick = pk), nullif(split_part(pk, ':', 4), '')::int)
+$$;
+-- Is this a real, tradable pick in this league?
+create or replace function ql_pick_ok(lg leagues, pk text) returns boolean language plpgsql stable security definer set search_path = quad as $$
+declare f text[] := string_to_array(pk, ':'); maxr int;
+begin
+  if coalesce((lg.settings->>'pickTrades')::boolean, false) = false then return false; end if;
+  if array_length(f, 1) <> 4 or f[1] <> 'PICK' or f[2] !~ '^\d{4}$' or f[3] !~ '^\d+$' or f[4] !~ '^\d+$' then return false; end if;
+  if lg.settings ? 'nextSeason' and f[2] <> lg.settings->>'nextSeason' then return false; end if;
+  maxr := case when lg.settings->>'ltype' = 'dynasty' then coalesce((lg.settings->>'rookieRounds')::int, 4) else 10 end;
+  return f[3]::int between 1 and maxr and f[4]::int between 0 and (lg.settings->>'teams')::int - 1;
+end $$;
+-- Roster size after a trade, against what the team drafted.
+create or replace function ql_room_after(lid uuid, p_slot int, p_out int, p_in int) returns boolean language sql stable security definer set search_path = quad as $$
+  select p_in <= p_out or ql_roster_count(lid, p_slot) - p_out + p_in <= (select count(*) from picks where league_id = lid and slot = p_slot and coalesce(kind, 'player') = 'player')
+$$;
+
+create or replace function propose_trade(p_code text, p_to int, p_give text[], p_get text[]) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code); lg leagues; x text;
+        gp text[] := array(select u from unnest(coalesce(p_give, '{}')) u where u not like 'PICK:%');
+        tp text[] := array(select u from unnest(coalesce(p_get, '{}')) u where u not like 'PICK:%');
+begin
+  if s.code is null then raise exception 'Unknown team code.'; end if;
+  select * into lg from leagues where id = s.league_id;
+  if coalesce(lg.settings->'tx'->>'mode', 'none') not in ('trades', 'both') then raise exception 'This league has no trades.'; end if;
+  if not ql_done(s.league_id) then raise exception 'Trades open when the draft is done.'; end if;
+  if p_to = s.slot or not exists (select 1 from teams where league_id = s.league_id and slot = p_to) then raise exception 'Pick another team.'; end if;
+  if coalesce(array_length(p_give, 1), 0) = 0 or coalesce(array_length(p_get, 1), 0) = 0 then raise exception 'Each side has to give something.'; end if;
+  if coalesce(array_length(gp, 1), 0) > 5 or coalesce(array_length(tp, 1), 0) > 5 then raise exception 'Up to 5 players each way.'; end if;
+  if exists (select 1 from unnest(p_give || p_get) u(pid) where u.pid like '%:coach:%') then raise exception 'Coaches can''t be traded.'; end if;
+  foreach x in array coalesce(p_give, '{}') loop
+    if x like 'PICK:%' then if not ql_pick_ok(lg, x) or ql_pick_owner(s.league_id, x) <> s.slot then raise exception 'You don''t own that pick.'; end if;
+    elsif not ql_holds(s.league_id, s.slot, x) then raise exception 'You don''t hold %.', split_part(x, ':', 2); end if; end loop;
+  foreach x in array coalesce(p_get, '{}') loop
+    if x like 'PICK:%' then if not ql_pick_ok(lg, x) or ql_pick_owner(s.league_id, x) <> p_to then raise exception 'They don''t own that pick.'; end if;
+    elsif not ql_holds(s.league_id, p_to, x) then raise exception 'They don''t hold %.', split_part(x, ':', 2); end if; end loop;
+  if not ql_room_after(s.league_id, s.slot, coalesce(array_length(gp, 1), 0), coalesce(array_length(tp, 1), 0)) then raise exception 'You don''t have roster room for that: add a player of yours or drop someone first.'; end if;
+  if not ql_room_after(s.league_id, p_to, coalesce(array_length(tp, 1), 0), coalesce(array_length(gp, 1), 0)) then raise exception 'They don''t have roster room for that many players.'; end if;
+  insert into trades (league_id, from_slot, to_slot, give, get) values (s.league_id, s.slot, p_to, p_give, p_get);
+  return json_build_object('ok', true);
+end $$;
+create or replace function answer_trade(p_code text, p_id bigint, p_answer text) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code); tr trades; x text; players int;
+begin
+  select * into tr from trades where id = p_id and league_id = s.league_id and status = 'proposed' for update;
+  if not found then raise exception 'That offer is no longer open.'; end if;
+  if p_answer = 'cancel' and tr.from_slot = s.slot then update trades set status = 'cancelled', decided_at = now() where id = p_id;
+  elsif p_answer = 'reject' and tr.to_slot = s.slot then update trades set status = 'rejected', decided_at = now() where id = p_id;
+  elsif p_answer = 'accept' and tr.to_slot = s.slot then
+    foreach x in array tr.give loop if x like 'PICK:%' and ql_pick_owner(tr.league_id, x) <> tr.from_slot then raise exception 'A pick in this offer has changed hands.'; end if; end loop;
+    foreach x in array tr.get loop if x like 'PICK:%' and ql_pick_owner(tr.league_id, x) <> tr.to_slot then raise exception 'A pick in this offer has changed hands.'; end if; end loop;
+    -- picks change hands now; players move at their sport's week end (the transactions job)
+    foreach x in array tr.give loop if x like 'PICK:%' then insert into pick_owner values (tr.league_id, x, tr.to_slot) on conflict (league_id, pick) do update set slot = excluded.slot; end if; end loop;
+    foreach x in array tr.get loop if x like 'PICK:%' then insert into pick_owner values (tr.league_id, x, tr.from_slot) on conflict (league_id, pick) do update set slot = excluded.slot; end if; end loop;
+    select count(*) into players from unnest(tr.give || tr.get) u where u not like 'PICK:%';
+    update trades set status = case when players = 0 then 'done' else 'accepted' end, decided_at = now() where id = p_id;
+  else raise exception 'You can''t do that to this offer.'; end if;
+  return json_build_object('ok', true);
+end $$;
+grant execute on function chat_like(text, bigint, int) to anon, authenticated;
+revoke all on function ql_pick_owner(uuid, text), ql_pick_ok(leagues, text), ql_room_after(uuid, int, int, int) from public, anon, authenticated;
