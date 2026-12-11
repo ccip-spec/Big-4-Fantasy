@@ -17,7 +17,7 @@ const SHOTS = process.env.SHOTS || "";
   // ---- profile ----
   const p = await page();
   await p.goto(BASE + "#/join/" + codes[0]); await p.waitForSelector(".clockbar");
-  await p.goto(BASE + `#/league/${lid}/settings`); await p.waitForSelector("#me-owner");
+  await p.goto(BASE + `#/league/${lid}/account`); await p.waitForSelector("#me-owner");
   await p.fill("#me-name", "Philly Fanatics"); await p.fill("#me-owner", "Chris Cipo"); await p.click("#me-save"); await p.waitForTimeout(900);
   ck("profile saves team + owner name", sql(`select name || '|' || owner from teams where league_id='${lid}' and slot=0`) === "Philly Fanatics|Chris Cipo");
   await p.setInputFiles("#me-pic", IMG + "/face.png"); await p.waitForTimeout(1500);
@@ -27,9 +27,9 @@ const SHOTS = process.env.SHOTS || "";
   ck("picture shows in settings + header", !!(await p.$(".profpic .tav img")) && !!(await p.$(".lghead .tav img")));
   if (SHOTS) await p.screenshot({ path: SHOTS + "/profile.png" });
   // ---- draft room: chat + latest picks side by side ----
-  await p.goto(BASE + `#/league/${lid}/draft`); await p.waitForSelector(".catchup .cu-picks");
+  await p.goto(BASE + `#/league/${lid}/activity`); await p.waitForSelector(".catchup .cu-picks");
   ck("catch-up row: chat and latest picks", !!(await p.$(".catchup .cu-chat #chat-in")) && /No picks yet/.test(await p.textContent(".cu-picks")));
-  ck("no Chat sub-tab while drafting", !(await p.$('[data-dv="chat"]')));
+  ck("Draft board, Queue and Activity tabs while drafting; no Settings for a team", !!(await p.$('nav.tabs [data-tab="draft"]')) && !!(await p.$('nav.tabs [data-tab="queue"]')) && !(await p.$('nav.tabs [data-tab="settings"]')));
   await p.fill("#chat-in", "First message https://giphy.com/gifs/sports-nfl-abc123XYZ"); await p.click("#chat-send"); await p.waitForTimeout(900);
   ck("giphy page link renders as the GIF", (await p.$eval("#chat-list .mm img", i => i.getAttribute("src")).catch(() => "")) === "https://media.giphy.com/media/abc123XYZ/giphy.gif");
   await p.setInputFiles("#chat-file", IMG + "/a.gif"); await p.waitForSelector("#chat-file-on img");
@@ -46,7 +46,7 @@ const SHOTS = process.env.SHOTS || "";
   await p.reload(); await p.waitForSelector(".cu-row");
   ck("latest picks list the auto pick", (await p.$$(".cu-row")).length >= 1 && /1\.01/.test(await p.textContent(".cu-row")), await p.textContent(".cu-picks"));
   // ---- likes, seen from another team ----
-  const q = await page(); await q.goto(BASE + "#/join/" + codes[1]); await q.waitForSelector(".catchup #chat-list .msg");
+  const q = await page(); await q.goto(BASE + "#/join/" + codes[1]); await q.waitForSelector("#tab"); await q.goto(BASE + `#/league/${lid}/activity`); await q.waitForSelector(".catchup #chat-list .msg");
   ck("other team sees avatar + owner name in chat", !!(await q.$("#chat-list .msg .tav img")) && /Chris Cipo/.test(await q.textContent("#chat-list")));
   await q.click('#chat-list .msg [data-v="1"]'); await q.waitForTimeout(900);
   ck("like stored", sql(`select count(*) from chat_likes where league_id='${lid}'`) === "1");
@@ -54,22 +54,23 @@ const SHOTS = process.env.SHOTS || "";
   ck("like count reaches the poster", /1/.test(await p.textContent("#chat-list .msg .react")) , await p.textContent("#chat-list .msg .react"));
   await q.click('#chat-list .msg [data-v="1"]'); await q.waitForTimeout(900);
   ck("unlike", sql(`select count(*) from chat_likes where league_id='${lid}'`) === "0");
+  await q.goto(BASE + `#/league/${lid}/draft`);
   ck("season league: progress bars on the draft board", await q.waitForSelector("#sprog-d .sprog", { timeout: 8000 }).then(() => true).catch(() => false));
-  if (SHOTS){ const d = await page(1280, 900, true); await d.goto(BASE + "#/join/" + codes[0]); await d.waitForSelector(".catchup .msg"); await d.waitForTimeout(1500); await d.screenshot({ path: SHOTS + "/draft-dark.png" }); }
+  if (SHOTS){ const d = await page(1280, 900, true); await d.goto(BASE + "#/join/" + codes[0]); await d.waitForSelector("#tab"); await d.goto(BASE + `#/league/${lid}/activity`); await d.waitForSelector(".catchup .msg"); await d.waitForTimeout(1500); await d.screenshot({ path: SHOTS + "/draft-dark.png" }); }
   // finish the draft: roster header shows a count, no x/y starters
   for (const c of codes) await anon("set_team", { p_code: c, p_name: null, p_auto: "full", p_queue: null, p_watch: null });
   const total = E.draftPlan(S.st, S.st.seed).length; for (let i = 0; i < 30 && +sql(`select count(*) from picks where league_id='${lid}'`) < total; i++) await run((await rpc("job_leagues")).filter(l => l.id === lid));
-  await p.goto(BASE + `#/league/${lid}/draft`); await p.reload(); await p.waitForSelector(".recap, .sbar .rsport .hd"); await p.waitForSelector(".sbar .rsport .hd");
-  const hd = await p.textContent(".sbar .rsport .hd");
+  await p.goto(BASE + `#/league/${lid}/team`); await p.reload(); await p.waitForSelector(".teamgrid .rsport .hd");
+  const hd = await p.textContent(".teamgrid .rsport .hd");
   ck("after the draft: sport header shows (n), no starters count", /\(\d+\)/.test(hd) && !/starters/.test(hd), hd);
-  ck("after the draft: no catch-up row", !(await p.$(".catchup")));
-  if (SHOTS){ const d = await page(1280, 1000, true); await d.goto(BASE + "#/join/" + codes[0]); await d.goto(BASE + `#/league/${lid}/draft`); await d.reload(); await d.waitForSelector(".sbar .rsport"); await d.waitForTimeout(1200); await d.screenshot({ path: SHOTS + "/done-dark.png" });
-    await d.goto(BASE + `#/league/${lid}/chat`); await d.reload(); await d.waitForSelector("#chat-list .msg"); await d.waitForTimeout(1500); await d.screenshot({ path: SHOTS + "/chat-dark.png" }); }
+  ck("after the draft: no Draft board tab", !(await p.$('nav.tabs [data-tab="draft"]')));
+  if (SHOTS){ const d = await page(1280, 1000, true); await d.goto(BASE + "#/join/" + codes[0]); await d.goto(BASE + `#/league/${lid}/team`); await d.reload(); await d.waitForSelector(".teamgrid .rsport"); await d.waitForTimeout(1200); await d.screenshot({ path: SHOTS + "/done-dark.png" });
+    await d.goto(BASE + `#/league/${lid}/activity`); await d.reload(); await d.waitForSelector("#chat-list .msg"); await d.waitForTimeout(1500); await d.screenshot({ path: SHOTS + "/chat-dark.png" }); }
   await p.goto(BASE + `#/league/${lid}/players`); await p.waitForSelector("#rs-t tbody tr");
   ck("season league: progress on Players tab", !!(await p.$(".sprog")) || /2026 season|2025 season/.test(await p.textContent(".seg")), await p.textContent("#tab").then(t => t.slice(0, 200)));
   // calendar league: no progress bars
   const A = await mk("A", Date.now() + 864e5);
-  const r = await page(); await r.goto(BASE + "#/join/" + A.teams[0].code); await r.waitForSelector(".catchup");
+  const r = await page(); await r.goto(BASE + "#/join/" + A.teams[0].code); await r.waitForSelector("#tab");
   await r.goto(BASE + `#/league/${A.league_id}/players`); await r.waitForSelector("#rs-t tbody tr");
   ck("calendar league: no progress bars", !(await r.$(".sprog")));
   ck("no page errors", errs.length === 0, errs.join(" | "));

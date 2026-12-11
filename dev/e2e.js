@@ -23,7 +23,7 @@ const SHOTS = process.env.SHOTS || "";
   await p.click(".plist tbody tr:first-child .pl"); await p.waitForSelector(".pc-top");
   await p.waitForFunction(() => !/Loading stats/.test(document.querySelector("#modal-card").textContent), null, { timeout: 10000 });
   const card = await p.textContent("#modal-card");
-  ck("card: ranks + stats table", /Rank/.test(card) && /so far/.test(card) && /FPTS/.test(card), card);
+  ck("card: ranks + stats table", /Rank/.test(card) && /2026/.test(card) && /FPTS/.test(card), card);
   if (SHOTS) await p.screenshot({ path: SHOTS + "/card.png" });
   await p.click("[data-close]");
   // draft the recommendation, then run to my next pick

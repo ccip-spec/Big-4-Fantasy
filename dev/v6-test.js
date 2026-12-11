@@ -68,12 +68,12 @@ const SHOTS = process.env.SHOTS || "";
   await require("../scripts/transactions.js").run(await rpc("job_leagues"), Date.now() + 14 * 864e5);
   ck("players move at the week end", sql(`select status from trades where league_id='${lid}'`) === "done" && sql(`select count(*) from holdings where league_id='${lid}' and how='trade'`) === "2", sql(`select status, note from trades where league_id='${lid}'`));
   // ---- moves tab: league transactions only ----
-  await t2.goto(BASE + `#/league/${lid}/moves`); await t2.reload(); await t2.waitForSelector("#tab .panel");
+  await t2.goto(BASE + `#/league/${lid}/activity`); await t2.reload(); await t2.waitForSelector("#tab .cu-list");
   const mv = await t2.textContent("#tab");
   ck("Moves: no drop/claim/trade panels", !/Drop a player|Waiver claim|Offer a trade/.test(mv) && /League transactions/.test(mv) && /2028 round 2 pick/.test(mv), mv.slice(0, 300));
   // ---- chat: thumbs up / down ----
   await anon("chat_post", { p_code: codes[0], p_msg: "nice trade" });
-  await t2.goto(BASE + `#/league/${lid}/chat`); await t2.reload(); await t2.waitForSelector(".msg .react");
+  await t2.goto(BASE + `#/league/${lid}/activity`); await t2.reload(); await t2.waitForSelector(".msg .react");
   await t2.click('.msg [data-v="1"]'); await t2.waitForTimeout(700);
   ck("thumbs up stored", sql(`select v from chat_likes where league_id='${lid}'`) === "1");
   await t2.click('.msg [data-v="-1"]'); await t2.waitForTimeout(700);
@@ -82,7 +82,7 @@ const SHOTS = process.env.SHOTS || "";
   const lu = sp => JSON.stringify([{ s: "G", id: sql(`select player_id from picks where league_id='${lid}' and slot=0 and player_id like '${sp}:%' limit 1`), pts: 41.5 }]);
   for (const w of [1, 2]) for (const t of [0, 1, 2]) for (const sp of ["NBA", "NHL"])
     sql(`insert into week_scores (league_id, week, slot, sport, pts, final, lineup) values ('${lid}', ${w}, ${t}, '${sp}', ${40 + 10 * t + w}, true, '${t === 0 ? lu(sp) : "[]"}'::jsonb)`);
-  await t1.goto(BASE + `#/league/${lid}/league`); await t1.reload(); await t1.waitForSelector("#wkstrip");
+  await t1.goto(BASE + `#/league/${lid}/league`); await t1.reload(); await t1.waitForSelector('[data-lv="weeks"]'); await t1.click('[data-lv="weeks"]'); await t1.waitForSelector("#wkstrip");
   ck("League: a button for every week", (await t1.$$("#wkstrip [data-wk]")).length === E.CALENDARS.A.len || (await t1.$$("#wkstrip [data-wk]")).length >= 52, (await t1.$$("#wkstrip [data-wk]")).length);
   await t1.click('[data-wk="1"]'); await t1.waitForSelector("#wk-body .lugrid");
   ck("week 1: scores by sport + lineups", /Week 1/.test(await t1.textContent("#wk-body")) && /41\.5/.test(await t1.textContent("#wk-body .lugrid")), await t1.textContent("#wk-body"));
