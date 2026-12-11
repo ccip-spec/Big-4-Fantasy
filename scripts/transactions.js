@@ -15,7 +15,9 @@ function standingsWorstFirst(lg){
   for (const s of lg.scores) tot.set(s.slot, (tot.get(s.slot) || 0) + +s.pts);
   return [...tot.keys()].sort((a, b) => tot.get(a) - tot.get(b) || b - a);       // worst first; tie: later draft slot first
 }
-function rosterOk(M, ids){ const ps = ids.map(id => M.byId.get(id)).filter(Boolean); return E.rosterState(ps, M.settings).required === 0; }
+// every starting slot still fillable, and no sport over the league's bench limit
+function rosterOk(M, ids){ const ps = ids.map(id => M.byId.get(id)).filter(Boolean), st = E.rosterState(ps, M.settings), cap = E.benchCapOf(M.settings);
+  return st.required === 0 && (!cap || E.SPORTS.every(sp => E.benchOf(sp, st) <= cap)); }
 async function run(leagues, now = Date.now()){
   let moves = 0;
   for (const lg of leagues){
@@ -46,7 +48,7 @@ async function run(leagues, now = Date.now()){
         if (addOnly && rosterIds(c.slot).filter(id => !id.includes(":coach:")).length >= maxRoster(c.slot)){ fail("your roster was full"); continue; }
         if (faab && c.bid > budget.get(c.slot)){ fail("not enough FAAB left"); continue; }
         const at = W.execTime(addOnly ? [sportOf(c.add)] : [sportOf(c.add), sportOf(c.drop)], +new Date(c.at));
-        if (!rosterOk(M, rosterIds(c.slot).filter(id => id !== c.drop).concat([c.add]))){ fail("that swap would leave a starting slot you can't fill"); continue; }
+        if (!rosterOk(M, rosterIds(c.slot).filter(id => id !== c.drop).concat([c.add]))){ fail("that swap would leave an open starting slot or go over a bench limit"); continue; }
         won.set(c.add, c); if (!addOnly) pendingOut.add(c.drop);
         const iso = new Date(at).toISOString();
         if (!addOnly) ops.push({ op: "end", slot: c.slot, id: c.drop, at: iso });
@@ -61,10 +63,14 @@ async function run(leagues, now = Date.now()){
     // ---- trades ----
     if (tx.mode === "trades" || tx.mode === "both") for (const t of lg.trades){
       const fail = note => ops.push({ op: "trade", tid: t.id, status: "failed", note });
-      if (!t.give.every(id => owner(id) === t.from && !pendingOut.has(id)) || !t.get.every(id => owner(id) === t.to && !pendingOut.has(id))){ fail("a player in it had already moved"); continue; }
-      const a = rosterIds(t.from), b = rosterIds(t.to);
-      if (!rosterOk(M, a.filter(id => !t.give.includes(id)).concat(t.get)) || !rosterOk(M, b.filter(id => !t.get.includes(id)).concat(t.give))){ fail("a team couldn't fill its starting slots after it"); continue; }
-      for (const [ids, from, to] of [[t.give, t.from, t.to], [t.get, t.to, t.from]]) for (const id of ids){
+      // draft picks changed hands when the trade was accepted; only players move here
+      const give = t.give.filter(id => !id.startsWith("PICK:")), get = t.get.filter(id => !id.startsWith("PICK:"));
+      if (!give.every(id => owner(id) === t.from && !pendingOut.has(id)) || !get.every(id => owner(id) === t.to && !pendingOut.has(id))){ fail("a player in it had already moved"); continue; }
+      const a = rosterIds(t.from), b = rosterIds(t.to), na = a.filter(id => !give.includes(id)).concat(get), nb = b.filter(id => !get.includes(id)).concat(give);
+      const size = ids => ids.filter(id => !id.includes(":coach:")).length;
+      if ((get.length > give.length && size(na) > maxRoster(t.from)) || (give.length > get.length && size(nb) > maxRoster(t.to))){ fail("a team didn't have roster room"); continue; }
+      if (!rosterOk(M, na) || !rosterOk(M, nb)){ fail("a team would have an open starting slot or go over a bench limit"); continue; }
+      for (const [ids, from, to] of [[give, t.from, t.to], [get, t.to, t.from]]) for (const id of ids){
         const iso = new Date(W.nextBoundary(sportOf(id), +new Date(t.decided))).toISOString();
         ops.push({ op: "end", slot: from, id, at: iso }, { op: "start", slot: to, id, at: iso, how: "trade" });
         hold.find(h => h.id === id && h.until === null).until = iso; hold.push({ slot: to, id, since: iso, until: null }); pendingOut.add(id);
