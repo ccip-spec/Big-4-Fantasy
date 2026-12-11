@@ -76,11 +76,11 @@ const isK = p => p.sport === "NFL" && p.pos.includes("K");
 // Live scoring weeks per calendar option. Option A is approximate: a calendar year
 // catches winter/spring playoffs at the start and autumn openers at the end.
 const CALENDARS = {
-  C: { len: 52, label: "NFL → NFL · 52 wks",
+  C: { len: 52, label: "Seasonal Schedule · NFL to NFL · 52 wks",
        weeks: { NFL:[[1,23]], NHL:[[5,41]], NBA:[[7,41]], MLB:[[29,52]] } },
-  B: { len: 61, label: "NFL → World Series · 61 wks",
+  B: { len: 61, label: "Seasonal Schedule · NFL to World Series · 61 wks",
        weeks: { NFL:[[1,23]], NHL:[[5,41]], NBA:[[7,41]], MLB:[[29,61]] } },
-  A: { len: 53, label: "Calendar year · 53 wks",
+  A: { len: 53, label: "Full Year · Jan to Dec · 53 wks",
        weeks: { NFL:[[1,7],[36,52]], NHL:[[1,24],[41,53]],
                 NBA:[[1,24],[43,53]], MLB:[[13,44]] } },
 };
@@ -217,13 +217,13 @@ function teamOf(p){ return p.teamIdx !== undefined ? p.teamIdx : strHash(String(
 function parseSnapshot(snap){
   const code = { F:"NFL", B:"NBA", H:"NHL", M:"MLB" }, out = { NFL:[], NBA:[], NHL:[], MLB:[] };
   for (const ln of snap.raw.split("\n")){
-    const [c, pos, ppg, gpw, two, name, team, espn, inj, av, h, adp] = ln.split("|");
+    const [c, pos, ppg, gpw, two, name, team, espn, inj, av, h, adp, age] = ln.split("|");
     const sp = code[c]; if (!sp || !name) continue;
     const idx = snap.teams && team ? snap.teams[sp].indexOf(team) : -1;   // teams[sp] = clubs[sp] abbreviations, same order
     out[sp].push({ id: `${sp}:${name}`, sport: sp, name, pos: pos.split("/"), ppg: +ppg, gpw: +gpw,
                    twoWay: two === "1", team: team || "", espn: espn || "", teamIdx: idx >= 0 ? idx : undefined,
                    inj: inj ? (([status, ret, missed, note]) => ({ status, ret: ret || "", missed: +missed || 0, note: note || "" }))(inj.split("~")) : null,
-                   av: av !== undefined ? +av : undefined, h: h !== undefined ? +h : undefined, adp: adp ? +adp : null });
+                   av: av !== undefined ? +av : undefined, h: h !== undefined ? +h : undefined, adp: adp ? +adp : null, age: age ? +age : null });
   }
   return out;
 }
@@ -524,6 +524,27 @@ function expGames(sport, settings, start = 1, club){
   }
   return e;
 }
+/* ---------- league types ----------
+   redraft: the league ends with the league year. keepers: each team keeps up to N players and
+   drafts the rest again. dynasty: rosters carry over, rookies arrive by a rookie draft or by FAAB.
+   Age curves (production relative to peak, by sport and position): before the peak window a player
+   gains `up` a year, after it he loses `down` a year. Keeper value looks 3 years out blended with
+   this year; dynasty blends a 3-year and a 5-year look. */
+const LTYPES = ["redraft", "keepers", "dynasty"];
+const ltype = s => (s && LTYPES.includes(s.ltype)) ? s.ltype : "redraft";
+const AGE = { NFL: { QB: [26, 33, .05, .08], RB: [22, 26, .03, .15], WR: [24, 29, .06, .10], TE: [25, 30, .08, .10], K: [24, 38, .02, .03] },
+  NBA: { _: [24, 30, .08, .07] }, NHL: { _: [24, 29, .10, .07], G: [27, 33, .06, .07] }, MLB: { _: [26, 31, .07, .07], P: [26, 31, .05, .08] } };
+function ageRel(p, k){
+  if (!p.age) return 1;
+  const c = AGE[p.sport][p.pos.find(q => AGE[p.sport][q]) || "_"] || AGE[p.sport]._ || [25, 30, .05, .08];
+  const lvl = a => a < c[0] ? Math.pow(1 - c[2], c[0] - a) : a > c[1] ? Math.pow(1 - c[3], a - c[1]) : 1;
+  return lvl(p.age + k) / lvl(p.age);
+}
+const ageAvg = (p, H) => { let t = 0; for (let k = 0; k < H; k++) t += ageRel(p, k); return t / H; };
+function ageMult(p, settings){
+  const t = ltype(settings); if (t === "redraft" || p.coach) return 1;
+  return t === "keepers" ? (1 + ageAvg(p, 3)) / 2 : (ageAvg(p, 3) + ageAvg(p, 5)) / 2;
+}
 function makeValuer(pool, settings){
   const repl = {}, ew = {}, cache = new Map();
   const s0 = settings.startWeek || 1;
@@ -543,8 +564,10 @@ function makeValuer(pool, settings){
   };
   // replacement's season = his weekly rate x the sport's average weeks (any club)
   const replWeekly = p => Math.min(...p.pos.map(q => repl[p.sport][q] === undefined ? 0 : repl[p.sport][q])) * multFor(p.sport, settings);
-  const vor = p => proj(p) - replWeekly(p) * ew[p.sport];
-  const vorBench = p => proj(p) - Math.min(...p.pos.map(q => replB[p.sport][q] === undefined ? 0 : replB[p.sport][q])) * multFor(p.sport, settings) * ew[p.sport];
+  // keeper / dynasty leagues: what he's worth over the next few years (age curve), not just this one
+  const am = p => ageMult(p, settings), aged = (p, v) => v > 0 ? v * am(p) : v;
+  const vor = p => aged(p, proj(p) - replWeekly(p) * ew[p.sport]);
+  const vorBench = p => aged(p, proj(p) - Math.min(...p.pos.map(q => replB[p.sport][q] === undefined ? 0 : replB[p.sport][q])) * multFor(p.sport, settings) * ew[p.sport]);
   // expected games in this league year, for display: games/week x weeks his club plays
   const games = p => (p.av === undefined ? p.gpw / AVG_GPW[p.sport] : p.av) * expGames(p.sport, settings, Math.max(s0, p.startWeek || 1), p.teamIdx);
   return { weekly, proj, vor, vorBench, repl, ew, games, perGame };
@@ -582,6 +605,10 @@ function rosterState(mine, settings){
   }
   return { need, count, n, k, open, required: open, m };
 }
+/* Bench limit per sport (settings.benchCap, 0 = none): stops a bench of nothing but one sport. */
+const benchOf = (sp, st) => (st.n[sp] || 0) - (st.m && st.m[sp] ? st.m[sp].size : 0);
+const benchCapOf = settings => settings && settings.benchCap ? Math.max(+settings.benchCap, Math.ceil((settings.bench || BENCH_DEFAULT) / 4)) : 0;
+const benchFull = (sp, st, settings) => { const c = benchCapOf(settings); return c > 0 && benchOf(sp, st) >= c; };
 // Does p fill an open STARTING slot? (would adding him grow the matching)
 function startsFor(p, st){
   const M = st.m && st.m[p.sport];
@@ -603,7 +630,9 @@ function fillsRequired(p, st, settings){ return startsFor(p, st); }
 // Main draft: no kickers, no coaches, and the team must still be able to fill every slot.
 function canTake(p, st, settings, picksLeft){
   if (p.coach || (isK(p) && (kRounds(settings) || !hasK(settings)))) return false;
-  return st.required - (startsFor(p, st) ? 1 : 0) <= picksLeft - 1;
+  const starts = startsFor(p, st);
+  if (!starts && benchFull(p.sport, st, settings)) return false;
+  return st.required - (starts ? 1 : 0) <= picksLeft - 1;
 }
 /* A bench player only scores in weeks a starter doesn't, so he is worth a fraction of
    his VOR. Football (byes, injuries) and hockey (goalie starts, 3 UTL) use a bench far
@@ -896,7 +925,7 @@ function balanceCheck(pool, settings, n){
    lexical environment and is NOT a property of window, so another script reading
    `window.SPORTS` would get undefined. Hang one namespace object instead. */
 const QuadEngine = {
-  SPORTS, SLOTS, MLB_WITH_C, NFL_WITH_K, FORMATS, FMT_DEFAULT, fmtOf, hasK, kRounds, coachMode, openSlots, matchSlots, STARTERS, BENCH_OPTIONS, BENCH_DEFAULT, required, isK, CALENDARS, SCALE, DIVISOR, divisorFor,
+  LTYPES, ltype, ageMult, benchOf, benchFull, benchCapOf, SPORTS, SLOTS, MLB_WITH_C, NFL_WITH_K, FORMATS, FMT_DEFAULT, fmtOf, hasK, kRounds, coachMode, openSlots, matchSlots, STARTERS, BENCH_OPTIONS, BENCH_DEFAULT, required, isK, CALENDARS, SCALE, DIVISOR, divisorFor,
   mulberry32, hash3, strHash, gauss, weeklyScore, slotTable, expandSlots,
   hungarian, fillWeek, lineupFrom, weekRange, isLive, annualRaw, needMap,
   consume, equalize, weeklyValue, scaleFor,

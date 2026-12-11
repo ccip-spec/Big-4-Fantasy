@@ -714,3 +714,71 @@ label.act{display:inline-block;cursor:pointer;font-family:var(--cond);text-trans
 label.act:hover{border-color:var(--ink)}
 .chatfile[hidden]{display:none}
 .lghead .who{gap:5px}
+
+/* ===================== v6: headshots, notifications, trades, weeks, reactions ===================== */
+/* headshots: a round frame on a neutral disc, face filling it (ESPN / Sleeper style) */
+.hs,.hs.lgx{border-radius:50%!important;background:var(--hsbg)!important;border:none!important;overflow:hidden}
+.hs img{width:100%;height:100%;object-fit:cover;object-position:50% 0;transform:scale(1.18);transform-origin:50% 0;margin-top:2px}
+:root{--hsbg:#E6E4DF}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--hsbg:#1C1C1C}}
+:root[data-theme="dark"]{--hsbg:#1C1C1C}
+/* My Team: header + notifications */
+.teamtop{display:grid;grid-template-columns:minmax(220px,auto) minmax(0,1fr);gap:16px;align-items:start;margin-bottom:14px}
+.tt-l{display:flex;flex-direction:column;gap:12px}
+.tt-who{display:flex;align-items:center;gap:12px}.tt-who b{display:block;font-family:var(--cond);font-size:22px;text-transform:uppercase;letter-spacing:.02em}.tt-who span{color:var(--ink-3);font-size:13px}
+.tav.lg{width:56px;height:56px;font-size:20px}
+.notes{background:var(--surface);border:1px solid var(--rule);padding:12px 14px;max-height:320px;overflow-y:auto}
+.notes-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}.notes-h h3{margin:0}
+.faab{font-family:var(--cond);font-weight:700;font-size:15px;letter-spacing:.04em}
+.note-it{display:grid;grid-template-columns:78px minmax(0,1fr) auto;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--rule);font-size:13.5px}
+.note-it small{display:block;color:var(--ink-3);font-size:11.5px;margin-top:2px}
+.note-it .acts{display:flex;gap:6px}
+button.mini.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.pk{font-weight:600}
+@media (max-width:760px){ .teamtop{grid-template-columns:1fr} .note-it{grid-template-columns:64px minmax(0,1fr)} .note-it .acts{grid-column:1/-1;justify-content:flex-end} }
+/* trade builder */
+.modal-card.wide{width:min(980px,100%)}
+.trade{display:flex;flex-direction:column;max-height:calc(100vh - 32px)}
+.trade .th{display:flex;justify-content:space-between;align-items:center;padding:16px 18px;border-bottom:1px solid var(--rule)}.trade .th h2{margin:0;display:flex;align-items:center;gap:10px}
+.trade .pc-x{position:static}
+.tcols{display:grid;grid-template-columns:1fr 1fr;gap:0;overflow-y:auto;flex:1}
+.tcol{padding:12px 16px}.tcol+.tcol{border-left:1px solid var(--rule)}
+.tsp{margin-bottom:10px}.tsph{padding:4px 0;border-bottom:1px solid var(--rule);margin-bottom:2px}
+.trow{display:grid;grid-template-columns:20px 28px minmax(0,1fr) auto;gap:8px;align-items:center;padding:5px 4px;cursor:pointer}
+.trow:hover{background:var(--surface-2)}.trow.on{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--ink)}
+.trow .tnm b,.tli .tnm b{display:block;font-weight:600;font-size:13.5px}.trow .tnm small,.tli .tnm small{color:var(--ink-3);font-size:11.5px;display:flex;gap:6px;align-items:center}
+.trow .pv,.tli .pv{font-family:var(--cond);font-size:15px;color:var(--ink-2)}
+.trow:not(:has(.hs)){grid-template-columns:20px minmax(0,1fr) auto}
+.tfoot{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--rule)}
+.tsum{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px 18px}
+.tcard{border:1px solid var(--rule-strong);padding:12px}.tch{font-family:var(--cond);text-transform:uppercase;letter-spacing:.06em;font-weight:700;margin-bottom:8px;display:flex;align-items:center}
+.tli{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:center;padding:5px 0;border-top:1px solid var(--rule)}
+.tli:not(:has(.hs)){grid-template-columns:minmax(0,1fr)}
+.tprob{margin:0 18px;padding:8px 12px;border-left:3px solid var(--bad);color:var(--bad);font-size:13.5px}.tprob p{margin:2px 0}
+@media (max-width:760px){ .tcols,.tsum{grid-template-columns:1fr} .tcol+.tcol{border-left:none;border-top:1px solid var(--rule)} .trade{max-height:100vh} }
+/* weeks */
+.wkstrip{display:flex;gap:4px;overflow-x:auto;padding-bottom:8px;scrollbar-width:thin}
+.wkstrip button{flex:none;display:flex;flex-direction:column;align-items:center;min-width:52px;padding:6px 4px;background:var(--surface-2);border:1px solid var(--rule);color:var(--ink-3);cursor:pointer}
+.wkstrip button b{font-family:var(--cond);font-size:18px;color:var(--ink-2)}.wkstrip button span{font-size:10.5px}
+.wkstrip button.done{background:var(--surface);color:var(--ink-2)}.wkstrip button.done b{color:var(--ink)}
+.wkstrip button.live{border-color:#FFD54A}.wkstrip button.live b{color:var(--ink)}
+.wkstrip button[aria-pressed="true"]{background:var(--ink);border-color:var(--ink)}.wkstrip button[aria-pressed="true"] b,.wkstrip button[aria-pressed="true"] span{color:var(--ground)}
+.wkhead{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:10px 0}.wkhead b{font-family:var(--cond);font-size:20px;text-transform:uppercase}.wkhead>span{color:var(--ink-3)}
+.wksp{display:inline-flex;gap:10px}
+tr.sel td{background:var(--accent-soft)}
+.lugrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.lu{border-top:3px solid var(--ink-3)}.lu.NFL{border-color:var(--nfl)}.lu.NBA{border-color:var(--nba)}.lu.NHL{border-color:var(--nhl)}.lu.MLB{border-color:var(--mlb)}
+.luh{display:flex;justify-content:space-between;align-items:center;padding:6px 0}.luh b{font-family:var(--cond);font-size:18px}
+.lur{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:6px;padding:3px 0;border-top:1px solid var(--rule);font-size:13px}
+.lur .sn{font-family:var(--cond);font-weight:700;color:var(--ink-3)}.lur .pv{font-family:var(--cond);font-size:14px}
+tr.lurow td{background:var(--surface-2);padding:12px}
+@media (max-width:900px){ .lugrid{grid-template-columns:1fr 1fr} }
+@media (max-width:560px){ .lugrid{grid-template-columns:1fr} }
+/* chat reactions */
+.reacts{display:flex;gap:10px;margin-top:4px}
+.react{display:inline-flex;align-items:center;gap:4px;background:none;border:none;padding:2px 0;color:var(--ink-3);cursor:pointer;font-size:12px;font-weight:600}
+.react svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
+.react.has{color:var(--ink-2)}.react.on{color:var(--ink)}.react.on svg{fill:currentColor}
+.react:disabled{cursor:default}
+.msg:not(:hover) .reacts:not(.has){opacity:0}
+@media (hover:none){ .msg .reacts{opacity:1!important} }
