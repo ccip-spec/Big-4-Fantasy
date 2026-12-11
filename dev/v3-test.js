@@ -51,9 +51,11 @@ const SHOTS = process.env.SHOTS || "";
   const dropId = await t1.$eval(".rsport.MLB .srow.bn [data-card]", e => e.dataset.card);
   await t1.click(`.rsport.MLB .srow.bn [data-card="${dropId}"]`); await t1.waitForSelector("[data-drop]"); await t1.click("[data-drop]"); await t1.waitForTimeout(900);
   ck("drop scheduled for the end of the week", /^20\d\d-/.test(sql(`select until from holdings where league_id='${lid}' and slot=0 and player_id='${dropId.replace(/'/g, "''")}'`)));
+  await t1.goto(BASE + `#/league/${lid}/team`); await t1.waitForSelector("#notes .note-it");
+  const nt = await t1.textContent("#notes");
   await t1.goto(BASE + `#/league/${lid}/moves`); await t1.waitForSelector(".txrow");
   const mv = await t1.textContent("#tab");
-  ck("moves: pending drop + league transactions", /Your pending moves/.test(mv) && /leaves/.test(mv) && /League transactions/.test(mv) && /pending · takes effect/.test(mv), mv.slice(0, 300));
+  ck("drop in My Team notifications + league transactions", /Notifications/.test(nt) && /leaves/.test(nt) && /League transactions/.test(mv) && /pending · takes effect/.test(mv) && !/Drop a player|Waiver claim/.test(mv), nt.slice(0, 200) + " || " + mv.slice(0, 200));
   if (SHOTS) await t1.screenshot({ path: SHOTS + "/moves.png", fullPage: true });
   // with a spot opening, a claim can go in without a drop
   await t1.goto(BASE + `#/league/${lid}/players`); await t1.waitForSelector("[data-claim]");

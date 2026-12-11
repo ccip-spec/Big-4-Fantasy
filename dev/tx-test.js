@@ -25,7 +25,7 @@ const iso = t => new Date(t).toISOString();
   // trade: team 1 NHL bench player for team 4 NHL bench player
   const nhl = [0,1,2,3].filter(t => benchOf(t, "NHL")), P = nhl[0], Q = nhl[1], g1 = benchOf(P, "NHL"), g4 = benchOf(Q, "NHL");
   await anon("propose_trade", { p_code: code(P), p_to: Q, p_give: [g1.id], p_get: [g4.id] });
-  ck("uneven trade refused", await anon("propose_trade", { p_code: code(P), p_to: Q, p_give: [g1.id], p_get: [] }).then(() => false, e => /same number/.test(e.message)));
+  ck("empty side refused", await anon("propose_trade", { p_code: code(P), p_to: Q, p_give: [g1.id], p_get: [] }).then(() => false, e => /give something/.test(e.message)));
   let st = await anon("league_state", { p_league: J.id }); const trade = st.trades[0];
   ck("only the receiving team can accept", await anon("answer_trade", { p_code: code(P), p_id: trade.id, p_answer: "accept" }).then(() => false, e => /can't do that/.test(e.message)));
   await anon("answer_trade", { p_code: code(Q), p_id: trade.id, p_answer: "accept" });

@@ -57,7 +57,7 @@ const SHOTS = process.env.SHOTS || "";
   // ---- real league ----
   await p.goto(BASE + "#/create"); await p.waitForSelector("#c-go");
   await p.fill("#c-name", "UI League"); await p.fill("#c-teams", "3"); await p.check("#c-waivers"); await p.check("#c-trades"); await p.check('input[name="c-coach"][value="earned"]');
-  ck("create: waivers + trades as toggles", /FAAB bid \(\$1000 each\) and trades/.test(await p.textContent("#c-note")), await p.textContent("#c-note"));
+  ck("create: waivers + trades as toggles", await p.isVisible("#c-wvset") && /rounds × 3 teams/.test(await p.textContent("#c-note")), await p.textContent("#c-note"));
   const past = new Date(Date.now() - 5 * 60e3); await p.fill("#c-start", new Date(past - past.getTimezoneOffset() * 60e3).toISOString().slice(0, 16)); await p.uncheck("#c-night");
   await p.click("#c-go"); await p.waitForSelector(".codes tbody tr");
   const codes = await p.$$eval(".codes tbody tr", rs => rs.map(r => r.children[2].textContent.trim()));

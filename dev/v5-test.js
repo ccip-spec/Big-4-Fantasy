@@ -48,11 +48,11 @@ const SHOTS = process.env.SHOTS || "";
   // ---- likes, seen from another team ----
   const q = await page(); await q.goto(BASE + "#/join/" + codes[1]); await q.waitForSelector(".catchup #chat-list .msg");
   ck("other team sees avatar + owner name in chat", !!(await q.$("#chat-list .msg .tav img")) && /Chris Cipo/.test(await q.textContent("#chat-list")));
-  await q.click("#chat-list .msg [data-like]"); await q.waitForTimeout(900);
+  await q.click('#chat-list .msg [data-v="1"]'); await q.waitForTimeout(900);
   ck("like stored", sql(`select count(*) from chat_likes where league_id='${lid}'`) === "1");
   await p.waitForTimeout(9000);
-  ck("like count reaches the poster", /1/.test(await p.textContent("#chat-list .msg .like")) , await p.textContent("#chat-list .msg .like"));
-  await q.click("#chat-list .msg [data-like]"); await q.waitForTimeout(900);
+  ck("like count reaches the poster", /1/.test(await p.textContent("#chat-list .msg .react")) , await p.textContent("#chat-list .msg .react"));
+  await q.click('#chat-list .msg [data-v="1"]'); await q.waitForTimeout(900);
   ck("unlike", sql(`select count(*) from chat_likes where league_id='${lid}'`) === "0");
   ck("season league: progress bars on the draft board", await q.waitForSelector("#sprog-d .sprog", { timeout: 8000 }).then(() => true).catch(() => false));
   if (SHOTS){ const d = await page(1280, 900, true); await d.goto(BASE + "#/join/" + codes[0]); await d.waitForSelector(".catchup .msg"); await d.waitForTimeout(1500); await d.screenshot({ path: SHOTS + "/draft-dark.png" }); }
