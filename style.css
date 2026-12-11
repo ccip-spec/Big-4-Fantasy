@@ -782,3 +782,61 @@ tr.lurow td{background:var(--surface-2);padding:12px}
 .react:disabled{cursor:default}
 .msg:not(:hover) .reacts:not(.has){opacity:0}
 @media (hover:none){ .msg .reacts{opacity:1!important} }
+
+/* ===================== v7: navigation, my-team chips, queue, activity, league views ===================== */
+.lghead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.mechip{display:inline-flex;align-items:center;gap:10px;min-width:0}
+.mechip a{color:inherit;text-decoration:none;display:inline-flex;flex-direction:column}
+.mechip b{font-family:var(--cond);text-transform:uppercase;letter-spacing:.03em;font-size:16px;line-height:1.1}
+.mechip small{color:var(--ink-3);font-size:12px}
+.tav.md{width:40px;height:40px;font-size:14px}
+.bindbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;margin:0 0 14px;border:1px solid var(--rule-strong);border-left:4px solid #FFD54A;background:var(--surface)}
+.testtag{font-family:var(--cond);text-transform:uppercase;letter-spacing:.08em;font-size:12px;font-weight:700;color:#B98900;border:1px solid currentColor;padding:1px 6px}
+:root[data-theme="dark"] .testtag{color:#FFD54A}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .testtag{color:#FFD54A}}
+.live{font-family:var(--cond);text-transform:uppercase;letter-spacing:.08em;font-size:12px;color:#E0A800;font-weight:700}
+.lgseg{margin-bottom:12px;flex-wrap:wrap}
+.sportst{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.sportst .panel{margin:0}
+/* my team: small sport chips */
+.tchips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.tchips button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 12px;min-width:96px;background:var(--surface);border:1px solid var(--rule);border-top:3px solid var(--ink-3);color:var(--ink);cursor:pointer}
+.tchips button.NFL{border-top-color:var(--nfl)}.tchips button.NBA{border-top-color:var(--nba)}.tchips button.NHL{border-top-color:var(--nhl)}.tchips button.MLB{border-top-color:var(--mlb)}
+.tchips button b{font-family:var(--cond);font-size:20px;line-height:1}.tchips button span{font-size:11.5px;color:var(--ink-3)}
+.tchips button[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--ink)}
+.twk{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.twc{border-top:3px solid var(--ink-3);padding:6px 0}.twc.NFL{border-color:var(--nfl)}.twc.NBA{border-color:var(--nba)}.twc.NHL{border-color:var(--nhl)}.twc.MLB{border-color:var(--mlb)}
+.twc b{display:block;font-family:var(--cond);font-size:24px}.twc small{color:var(--ink-3);font-size:11.5px}.twc>span{font-size:12px}
+/* queue */
+.qgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}.qgrid .panel{margin:0}
+.qrow{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--rule)}
+.qrow[data-kind="w"]{grid-template-columns:minmax(0,1fr) auto}
+.grip{cursor:grab;touch-action:none;font-size:20px;color:var(--ink-3);padding:0 6px;user-select:none}
+.qrow.dragging{opacity:.5}.qrow.dropbefore{box-shadow:inset 0 3px 0 var(--ink)}
+/* activity */
+.act2 .chatbox{height:min(560px,64vh)}.cu-list.tall{height:min(560px,64vh)}
+/* player card: points by week */
+.wkbars{display:flex;flex-direction:column;gap:2px}
+.wkb{display:grid;grid-template-columns:110px minmax(0,1fr) 52px 52px;gap:8px;align-items:center;font-size:13px;padding:2px 0}
+.wkb .l small{display:block;color:var(--ink-3);font-size:11px}.wkb .bar{height:8px;background:var(--surface-2)}.wkb .bar i{display:block;height:100%;background:var(--ink-3)}
+.wkb.hit .bar i{background:var(--ink)}.wkb b{font-family:var(--cond);font-size:15px;text-align:right}.wkb .hit{font-size:11px;color:var(--ink-3)}
+/* phones */
+html,body{overflow-x:hidden}
+@media (max-width:760px){
+  .qgrid,.sportst{grid-template-columns:1fr}
+  .twk{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .lghead h1{font-size:22px}
+  .mechip b{font-size:14px}
+  .clockbar{flex-wrap:wrap}
+  .rec2{flex-wrap:wrap}
+  .wkb{grid-template-columns:86px minmax(0,1fr) 44px 44px}
+  .tchips button{min-width:0;flex:1 1 30%}
+  .room,.panel,.tw{max-width:100%}
+}
+@media (max-width:760px){
+  .topin{flex-wrap:nowrap!important;gap:8px!important}
+  .topin .brand{font-size:18px;white-space:nowrap}
+  .topin #switcher{min-width:0;max-width:46vw;flex:1 1 auto;font-size:13px}
+  .topin .spacer{display:none}
+  .topin .phase{display:none}
+  .topin .themebtn{flex:none}
+}

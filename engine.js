@@ -802,7 +802,14 @@ function divisorFor(sport, settings){
   }
   return sport !== "NFL" && hasK(settings) ? +(d * KICKER_DIV).toFixed(2) : d;
 }
-function multFor(sport, settings){ return 1 / divisorFor(sport, settings); }
+/* League points: hockey keeps its own values (baseball lands within a few percent of its own),
+   football is scaled up and basketball down by the same balance, so each sport still decides
+   about a quarter of the title. ptScale = how much one football point is worth in league points. */
+const ptScale = settings => divisorFor("NHL", settings || {});
+function multFor(sport, settings){ return ptScale(settings) / divisorFor(sport, settings || {}); }
+const bonusFor = settings => { const k = ptScale(settings), r = x => Math.round(x * k);
+  return { podium: BONUS.podium.map(r), weeklyPerSport: Math.round(BONUS.weeklyPerSport * k * 10) / 10, allFour: r(BONUS.allFour),
+           coach: Object.fromEntries(Object.entries(BONUS.coach).map(([a, x]) => [a, r(x)])) }; };
 function equalize(raw, sport, settings){ return raw * multFor(sport, settings); }
 
 /* Native values actually applied by the loader. Only lines that ESPN's season feed
@@ -932,7 +939,7 @@ const QuadEngine = {
   PLAYOFF_N, prepareLeague, bracketOrder, rankP, mainRounds, draftPlan, coachesFrom, coachResult, coachEV, chooseSpecial, coachPayWeek,
   replacementLevels, vorOf, depthCap, choosePick, botScorer, draftLeague, scoringLive,
   effWeeks, expGames, gamesFor, loadCalendars, weekOfDate, outWeeks, AVG_GPW, makeValuer, rosterState, startsFor, fillsRequired, canTake, fitValue, roundsFor, completesLineup, BENCH_FACTOR,
-  gamePoints, multFor, NATIVE, POST, postInfo, aliveTeams, teamOf, parseSnapshot, TEAMS_IN, NOT_SCORED, scoringTable, BONUS, allFourWeeks, balanceCheck, balanceLeague,
+  gamePoints, multFor, ptScale, bonusFor, NATIVE, POST, postInfo, aliveTeams, teamOf, parseSnapshot, TEAMS_IN, NOT_SCORED, scoringTable, BONUS, allFourWeeks, balanceCheck, balanceLeague,
 };
 if (typeof window !== "undefined") window.QuadEngine = QuadEngine;
 if (typeof module !== "undefined") module.exports = QuadEngine;
