@@ -60,7 +60,7 @@ def byathlete(sp, season, cat=None):
                     try: st[c["name"] + "." + k] = float(str(v).replace(",", ""))
                     except ValueError: pass
             rows.append({"id": str(ath["id"]), "name": ath.get("displayName", ""), "team": ath.get("teamShortName") or "",
-                         "pos": (ath.get("position") or {}).get("abbreviation", ""), "st": st})
+                         "pos": (ath.get("position") or {}).get("abbreviation", ""), "age": ath.get("age"), "st": st})
         if page >= d.get("pagination", {}).get("pages", 1): break
         page += 1
     return rows
@@ -147,6 +147,7 @@ def build_sport(sp):
                                               "PH": 0.0, "GH": 0.0, "PP": 0.0, "GP": 0.0, "GS": 0.0})
                 t = ours(sp, r["team"]) if r["team"] else ""
                 if t and (season == cur_s or not p["team"]): p["team"] = t
+                if r.get("age") and (season == cur_s or not p.get("age")): p["age"] = int(r["age"])      # dynasty / keeper values
                 gp, pts = games(sp, r["st"], g), points(sp, r["st"], g)
                 if group == "P":
                     p["PP"] += w * pts; p["GP"] += w * gp; p["GS"] += w * s(r["st"], "pitching.gamesStarted")
@@ -337,7 +338,7 @@ def main():
         if k in seen: p["name"] = f'{p["name"]} ({p["id"]})'          # stable: an ESPN id never changes
         seen[k] = 1
     final.sort(key=lambda p: ("FBHM".index(CODE[p["sport"]]), -p["wv"]))
-    lines = kept_old + [f'{CODE[p["sport"]]}|{p["pos"]}|{p["ppg"]:.2f}|{p["gpw"]:.3f}|{1 if p.get("two") else 0}|{p["name"]}|{p["team"]}|{p["id"]}|{p.get("inj", "")}|{p["av"]:.3f}|{p["h"]:.3f}|{p.get("adp", "")}' for p in final]
+    lines = kept_old + [f'{CODE[p["sport"]]}|{p["pos"]}|{p["ppg"]:.2f}|{p["gpw"]:.3f}|{1 if p.get("two") else 0}|{p["name"]}|{p["team"]}|{p["id"]}|{p.get("inj", "")}|{p["av"]:.3f}|{p["h"]:.3f}|{p.get("adp", "")}|{p.get("age") or ""}' for p in final]
     lab = {sp: "{} + {} so far".format(*[str(x) for x in reversed(seasons(sp))]) for sp in SPORTS}
     snap = dict(OLD); snap.update({"asOf": TODAY.isoformat(), "injuriesAsOf": TODAY.isoformat(), "adp": adp_meta, "adpAsOf": TODAY.isoformat(),
         "seasons": lab, "blend": "this season's games blended with last season's at 60% weight; availability regressed toward a typical rate",
