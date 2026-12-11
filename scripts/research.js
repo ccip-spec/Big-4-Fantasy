@@ -5,7 +5,10 @@
                     NBA/NHL 2025-26, MLB 2025), regular season + playoffs
      C2025 / C2026  calendar years: every game played Jan 1-Dec 31
    plus the counting stats behind them. Points are native (NFL scale); the site divides
-   by the league's sport divisor. Writes research-data.js. Run weekly with refresh.py.
+   by the league's sport divisor. Writes research-data.js, plus weekly-data.js: each player's
+   native points per week for the last 70 weeks (week key = whole weeks since Tue 1970-01-06,
+   so NFL weeks run Tue-Mon and the others Mon-Sun with the same key), used for player
+   points-per-week and for replaying last year in a league before its own year starts. Run weekly with refresh.py.
 
    node scripts/research.js            (all pool players; ~4,000 requests, a few minutes)
    node scripts/research.js 40         (first 40 per sport, for a quick test) */
@@ -52,7 +55,7 @@ async function fetchLog(sp, id, season, cat){
 async function player(p){
   const groups = p.sport === "MLB" ? (p.pos.includes("P") ? (p.twoWay ? [["P", "pitching"], ["H", null]] : [["P", "pitching"]]) : [["H", null]])
     : p.sport === "NHL" ? [[p.pos.includes("G") ? "G" : "S", null]] : p.sport === "NFL" ? [[p.pos.includes("K") ? "K" : "O", null]] : [["X", null]];
-  const out = {}, seen = new Set();
+  const out = {}, seen = new Set(), wk = {};
   for (const per of PERIODS) out[per] = { pts: 0, gp: 0, st: {}, days: new Set() };
   for (const label of LABELS[p.sport]) for (const [group, cat] of groups){
     const d = await fetchLog(p.sport, p.espn, label, cat); if (!d || !d.names) continue;
@@ -63,6 +66,8 @@ async function player(p){
         const meta = (d.events || {})[e.eventId] || {}; if (!meta.gameDate) continue;
         const v = {}; d.names.forEach((nm, i) => v[nm] = e.stats[i]);
         const date = W.etDate(Date.parse(meta.gameDate)), pts = gamePoints(p.sport, group, v, meta), line = statLine(p.sport, group, v);
+        const dn = Math.floor(Date.parse(date + "T00:00:00Z") / 864e5), key = Math.floor((dn - (p.sport === "NFL" ? 5 : 4)) / 7) + (p.sport === "NFL" ? 0 : 0);
+        if (key >= WK0) wk[key] = (wk[key] || 0) + pts;
         for (const per of [`S${startYear(p.sport, label)}`, `C${date.slice(0, 4)}`]){
           const o = out[per]; if (!o) continue;
           o.pts += pts; o.days.add(date);
@@ -75,8 +80,11 @@ async function player(p){
   const res = {};
   for (const per of PERIODS){ const o = out[per]; if (!o.days.size) continue;
     res[per] = [Math.round(o.pts * 10) / 10, o.days.size, Object.fromEntries(Object.entries(o.st).filter(([, x]) => x).map(([k, x]) => [k, Math.round(x * 10) / 10]))]; }
+  const ks = Object.keys(wk).map(Number).sort((a, b) => a - b);
+  if (ks.length) WEEKLY[p.id] = [ks[0]].concat(Array.from({ length: ks[ks.length - 1] - ks[0] + 1 }, (_, i) => Math.round((wk[ks[0] + i] || 0) * 10) / 10));
   return res;
 }
+const WEEKLY = {}, WK0 = Math.floor((Math.floor(Date.now() / 864e5) - 5) / 7) - 70;
 async function main(){
   const pool = E.parseSnapshot(SNAP);
   let list = E.SPORTS.flatMap(sp => (LIMIT ? pool[sp].slice(0, LIMIT) : pool[sp]).filter(p => p.espn));
@@ -88,6 +96,7 @@ async function main(){
     note: "Seasons that start in that year (NFL Sep-Feb, NBA/NHL Oct-Jun, MLB Mar-Oct), regular season plus playoffs. Calendar years count every game played Jan 1-Dec 31.",
     p: P };
   fs.writeFileSync(path.join(__dirname, "../research-data.js"), "/* Real game logs scored with league values. Built by scripts/research.js. */\nwindow.QuadResearch = " + JSON.stringify(data) + ";\n");
-  console.log(`research-data.js: ${Object.keys(P).length} players in ${Math.round((Date.now() - t0) / 1000)}s`);
+  fs.writeFileSync(path.join(__dirname, "../weekly-data.js"), "/* Native points per week (key = weeks since Tue 1970-01-06): id -> [firstKey, pts...]. Built by scripts/research.js. */\nwindow.QuadWeekly = " + JSON.stringify({ asOf: today, w: WEEKLY }) + ";\n");
+  console.log(`research-data.js: ${Object.keys(P).length} players in ${Math.round((Date.now() - t0) / 1000)}s; weekly-data.js: ${Object.keys(WEEKLY).length}`);
 }
 main().catch(e => { console.error(e); process.exit(1); });
