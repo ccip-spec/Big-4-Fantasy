@@ -471,8 +471,10 @@ function autoMove(){
   const co = Object.values(L.coachLine).find(o => (L.st.teams[o.slot] || {}).auto === "full");
   if (co){ const c = bestCoach(co.sport); if (c) return ["auto_coach_for", { p_code: L.code || L.cc, p_slot: co.slot, p_coach: c.id }]; }
   const sl = L.slotNow; if (!sl) return null;
-  const team = L.st.teams[sl.t]; if (!team || team.auto === "off") return null;
-  const p = suggest(sl.t, false, team.aq || [], team.auto === "full"); if (!p) return null;
+  // the team on the clock is on auto-draft, or its clock ran out (then any member's open browser picks: queue first, then best fit)
+  const team = L.st.teams[sl.t], expired = !L.mock && L.deadline && Date.now() + L.skew > +L.deadline + 60e3;
+  if (!team || (team.auto === "off" && !expired)) return null;
+  const p = suggest(sl.t, false, team.aq || [], team.auto === "full" || expired); if (!p) return null;
   return ["auto_pick_for", { p_code: L.code || L.cc, p_player: p.id, p_n: L.np, p_completes: p.coach ? null : completesFor(sl.t, p) }];
 }
 async function maybeAutoPick(){
@@ -632,9 +634,10 @@ function tick(){
   if (!L.started){ el.textContent = fmtLeft(+new Date(lg.draft_start) - now); if (+new Date(lg.draft_start) <= now) refresh(true).catch(() => {}); return; }
   if (!L.deadline){ return; }
   const left = +L.deadline - now; el.textContent = left > 0 ? fmtLeft(left) : "0:00:00";
+  if (left < -60e3 && L.expiredFor !== L.np){ L.expiredFor = L.np; refresh(true).catch(() => {}); }   // time's up: fetch the queue and make the pick
   el.classList.toggle("late", left <= 0);
   const sleeping = lg.pause_overnight && C.asleep(now), n = $("clock-n");
-  if (n) n.textContent = left > 0 ? `${sleeping ? "clock paused overnight · " : ""}due ${when(L.deadline)}` : "time's up: auto-pick within about 10 minutes";
+  if (n) n.textContent = left > 0 ? `${sleeping ? "clock paused overnight · " : ""}due ${when(L.deadline)}` : "time's up: picking now";
 }
 
 /* ---------- celebrations ---------- */
