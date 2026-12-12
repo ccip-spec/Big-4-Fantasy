@@ -777,15 +777,8 @@ function draftLeague(pool, settings, seed, noiseOf = () => 1, coaches = []){
   return teams;
 }
 
-/* Scoring scale. Football is the benchmark: NFL stats count at standard fantasy value
-   (x1), and every other sport is DIVIDED by a published number so each sport decides
-   about a quarter of the title. What has to match is each sport's spread between
-   teams, not its average (an average is added to every team and reorders nobody).
-   Basketball has the most games and the steadiest scorers, so it is divided most.
-   Solved iteratively (the divisors feed back into who gets drafted) with real club
-   schedules, the injury generator on, and week-to-week scatter measured from game
-   logs; tools/audit.js at 100 leagues per calendar puts each sport at 23.7-26.6% of the
-   standings spread (sampling noise about +/-1.5 points). */
+/* Older spread-based weights (each sport's gap between teams equalised). League points no longer
+   use them -- see EQUAL / multFor below -- but the balance tools still read them. */
 const DIVISOR = {
   C: { NFL: 1, NBA: 12.2, NHL: 3.57, MLB: 2.24 },
   A: { NFL: 1, NBA: 11.5, NHL: 3.47, MLB: 2.46 },

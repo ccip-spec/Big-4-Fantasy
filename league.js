@@ -445,7 +445,20 @@ async function refresh(force, quiet){
   if (!force && editing()){ L.stale = true; return; }
   render();
   celebrateCheck();
+  pickAlert();
   maybeAutoPick();
+}
+/* When it becomes your pick: the tab title says so, the phone buzzes, and (if you allowed it) a
+   notification shows while the site is open in the background. */
+let wasUp = null;
+function pickAlert(){
+  const up = !!(L && !L.mock && hasMe() && L.started && !L.done && L.slotNow && L.slotNow.t === L.me && !L.st.league.paused);
+  document.title = up ? "● Your pick · Quad League" : "Quad League";
+  if (up && wasUp === false){
+    try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch(e){}
+    try { if (document.hidden && window.Notification && Notification.permission === "granted") new Notification("You're on the clock", { body: `${L.st.league.name}: pick ${L.np + 1}`, icon: "icons/icon-192.png", tag: "ql-pick" }); } catch(e){}
+  }
+  wasUp = up;
 }
 /* Keep the draft moving: when the team on the clock has auto-draft on, any league member's
    open browser makes its pick (the server checks the team really is on auto-draft, and a
@@ -1061,10 +1074,9 @@ function viewTrade(id, ans){
 /* ---------- weeks: every league week, its dates, which sports play, scores and who hit each lineup ---------- */
 const weekStart = w => { const d = new Date(E.CALENDARS[L.settings.calendar].start + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + 7 * (w - 1)); return d; };
 const md = d => d.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
-const weekDates = w => `${md(weekStart(w))} – ${md(new Date(+weekStart(w) + 6 * 864e5))}`;
 const nWeeks = () => E.CALENDARS[L.settings.calendar].len;
 const curWeek = () => { const t = Date.now() + (L.skew || 0); for (let w = 1; w <= nWeeks(); w++) if (t < +weekStart(w + 1)) return w; return nWeeks(); };
-const liveSports = w => SPORTS.filter(sp => E.scoringLive(sp, w, L.settings.calendar));
+const liveSports = w => SPORTS.filter(sp => (E.CALENDARS[L.settings.calendar].weeks[sp] || []).some(([a, b]) => w >= a && w <= b));
 let weekSel = 0, wkTeam = null, twOpen = null;
 function weeksPanel(t){
   if (!weekSel) weekSel = isReplay() ? L.replay.now : Math.min(curWeek(), nWeeks());
@@ -1163,7 +1175,7 @@ function scoreTotals(){
   const played = Object.keys(weeks).map(Number).filter(w => !open.has(w)), last = played.length ? Math.max(...played) : 0;
   const weekly = new Array(T).fill(0), wins = new Array(T).fill(0), all4 = new Array(T).fill(0), podium = new Array(T).fill(0), medals = Array.from({ length: T }, () => ({}));
   for (const w of played){
-    const live = SPORTS.filter(sp => E.scoringLive(sp, w, cal)), tot = weeks[w].map(r => r.reduce((a,b) => a + b, 0)), top = tot.indexOf(Math.max(...tot));
+    const live = SPORTS.filter((sp, si) => weeks[w].some(r => r[si] > 0)), tot = weeks[w].map(r => r.reduce((a,b) => a + b, 0)), top = tot.indexOf(Math.max(...tot));
     if (Math.max(...tot) > 0){ weekly[top] += BN.weeklyPerSport * live.length; wins[top]++; }
     if (live.length === 4) weeks[w].forEach((r, t) => { if (r.every(v => v > 0)) all4[t] += BN.allFour; });
   }
@@ -1182,10 +1194,12 @@ function renderQueue(){
       <span class="acts">${canPickNow() && legal(pickingFor(), p) ? `<button class="mini draft" data-pick="${esc(p.id)}">Draft</button>` : ""}${kind === "q"
         ? `<button class="mini" data-up="${i}" ${i ? "" : "disabled"} aria-label="Move up">↑</button><button class="mini" data-down="${i}" ${i < q.length - 1 ? "" : "disabled"} aria-label="Move down">↓</button><button class="mini" data-unq="${esc(p.id)}" aria-label="Remove">✕</button>`
         : `${q.includes(p.id) ? "" : `<button class="mini" data-q="${esc(p.id)}">Queue</button>`}<button class="mini" data-unw="${esc(p.id)}" aria-label="Remove">✕</button>`}</span></div>`;
-  $("tab").innerHTML = `<div class="panel"><h3>Auto-draft</h3><div class="optrow">${AUTO_OPTS.map(([v, l, d]) => `<div class="optcard"><label class="opt"><input type="radio" name="q-auto" value="${v}"${(L.mine.auto || "off") === v ? " checked" : ""}><span><b>${l}</b><em>${d}</em></span></label></div>`).join("")}</div></div>
+  const canNote = window.Notification && Notification.permission === "default";
+  $("tab").innerHTML = `${canNote ? `<div class="bindbar"><span>Get a notification when you're on the clock (while the site is open in a tab).</span><button class="act" id="q-note">Turn on</button></div>` : ""}<div class="panel"><h3>Auto-draft</h3><div class="optrow">${AUTO_OPTS.map(([v, l, d]) => `<div class="optcard"><label class="opt"><input type="radio" name="q-auto" value="${v}"${(L.mine.auto || "off") === v ? " checked" : ""}><span><b>${l}</b><em>${d}</em></span></label></div>`).join("")}</div></div>
     <div class="qgrid"><div class="panel"><h3>Queue · ${q.length}</h3><div id="qlist">${q.map((id, i) => L.byId.get(id) ? row(L.byId.get(id), i, "q") : "").join("") || `<p class="hint">Empty.</p>`}</div></div>
       <div class="panel"><h3>Watchlist · ${w.length}</h3>${w.map((id, i) => L.byId.get(id) ? row(L.byId.get(id), i, "w") : "").join("") || `<p class="hint">Empty.</p>`}</div></div>`;
   document.querySelectorAll('input[name="q-auto"]').forEach(r => r.onchange = () => saveTeam({ p_auto: r.value }));
+  if ($("q-note")) $("q-note").onclick = () => Notification.requestPermission().then(() => renderQueue());
   const move = (i, j) => { const a = myQueue(); if (j < 0 || j >= a.length || i === j) return; const [x] = a.splice(i, 1); a.splice(j, 0, x); saveTeam({ p_queue: a }); };
   document.querySelectorAll("[data-up]").forEach(b => b.onclick = () => move(+b.dataset.up, +b.dataset.up - 1));
   document.querySelectorAll("[data-down]").forEach(b => b.onclick = () => move(+b.dataset.down, +b.dataset.down + 1));
@@ -1619,7 +1633,9 @@ function claimForm(p){
 function wireClaim(p){
   const upd = () => { const d = $("cl-drop").value, now = Date.now() + L.skew, decide = W.nextBoundary(p.sport, now), at = W.execTime(d ? [p.sport, sportOf(d)] : [p.sport], now);
     const plays = W.nextBoundary(p.sport, at - 1) === at ? at : W.nextBoundary(p.sport, at);
-    $("cl-when").textContent = `If it wins: decided ${day(decide)}; ${d ? `${(L.byId.get(d) || {}).name} plays through ${day(at - 864e5)}; ` : "he fills your open roster spot; "}${p.name} counts from the ${p.sport} week starting ${day(plays)}.`; };
+    const probs = tradeProblems(L.me, d ? [d] : [], [p.id]).map(x => x.replace(/^You would have/, "This claim would leave you with"));
+    $("cl-when").innerHTML = probs.length ? `<span class="err">${probs.map(esc).join(" ")}</span>` : esc(`If it wins: decided ${day(decide)}; ${d ? `${(L.byId.get(d) || {}).name} plays through ${day(at - 864e5)}; ` : "he fills your open roster spot; "}${p.name} counts from the ${p.sport} week starting ${day(plays)}.`);
+    $("cl-go").disabled = probs.length > 0; };
   $("cl-drop").onchange = upd; upd();
   $("cl-go").onclick = async () => {
     try { L.mine = await rpc("submit_claim", { p_code: L.code, p_add: p.id, p_drop: $("cl-drop").value || null, p_bid: $("cl-bid") ? Math.floor(+$("cl-bid").value || 0) : 0 });
@@ -1656,12 +1672,6 @@ function leagueTxHtml(){
   for (const c of L.st.claims.filter(c => c.status === "lost" || c.status === "failed")) out.push({ at: c.at, k: "none", h: `${esc(teamName(c.slot))} ${c.status === "lost" ? "missed on" : "couldn't claim"} ${nm(c.add)} <span class="pos">${esc(c.note || "")}</span>` });
   out.sort((a, b) => +new Date(b.at) - +new Date(a.at));
   return `<div class="panel"><h3>League transactions</h3>${out.slice(0, 120).map(x => `<div class="txrow${+new Date(x.at) > nowT ? " pend" : ""}"><span class="txk ${x.k}">${{ add: "Add", drop: "Drop", trade: "Trade", none: "—" }[x.k]}</span><span>${x.h}<small>${+new Date(x.at) > nowT ? "pending · takes effect " : ""}${esc(day(x.at))}</small></span><span></span></div>`).join("") || `<p class="hint">No transactions yet.</p>`}</div>`;
-}
-function renderMoves(){
-  if (!L.done){ $("tab").innerHTML = `<div class="panel"><h2>Moves</h2><p>${esc(txRules())}</p></div>`; return; }
-  const open = L.cc ? L.st.trades.filter(x => x.status === "proposed" || x.status === "accepted") : [];
-  $("tab").innerHTML = (open.length ? `<div class="panel"><h3>Open trades</h3>${open.map(x => `<div class="txrow"><span class="txk trade">${x.status === "accepted" ? "Accepted" : "Offer"}</span><span><b>${esc(teamName(x.from))}</b> gives ${assets(x.give)} · <b>${esc(teamName(x.to))}</b> gives ${assets(x.get)}<small>${esc(day(x.at))}</small></span><button class="mini" data-tv="${x.id}">Veto</button></div>`).join("")}</div>` : "") + leagueTxHtml();
-  document.querySelectorAll("[data-tv]").forEach(b => b.onclick = () => rpc("commish_trade", { p_code: L.cc, p_id: +b.dataset.tv, p_answer: "veto" }).then(() => toast("Trade vetoed."), e => toast(e.message)).then(() => refresh(true)));
 }
 
 /* ---------- settings: rules, your team, commissioner ---------- */
@@ -1884,7 +1894,6 @@ function wireChat(){
   }
   drawChat();
 }
-function renderChatTab(){ $("tab").innerHTML = `<div class="panel chatpanel"><h3>League chat</h3>${chatBox()}</div>`; wireChat(); }
 
 /* ---------- draft data: what each roster has filled and still needs ---------- */
 function sportFill(t){
