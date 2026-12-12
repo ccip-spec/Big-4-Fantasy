@@ -1,6 +1,6 @@
 /* Offline shell for the installed app. Site files: network first, cache as fallback.
    Database calls are never cached. Bump VERSION when shipping changes. */
-const VERSION = "ql-11", SHELL = ["./", "index.html", "style.css", "config.js", "engine.js", "pool-data.js", "clock.js", "weeks.js", "mock.js", "league.js", "manifest.webmanifest", "icons/icon-192.png"];
+const VERSION = "ql-12", SHELL = ["./", "index.html", "style.css", "config.js", "engine.js", "pool-data.js", "clock.js", "weeks.js", "mock.js", "league.js", "manifest.webmanifest", "icons/icon-192.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", e => {

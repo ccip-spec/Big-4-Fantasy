@@ -1126,10 +1126,12 @@ function buildReplay(){
   if (!window.QuadWeekly || !L.done || L.mock || L.st.scores.length) return null;
   const sig = JSON.stringify(L.rosters) + L.seed;
   if (L.replay && L.replay.sig === sig) return L.replay;
-  const T = L.settings.teams, now = replayNow(), scores = [], det = {};
+  const T = L.settings.teams, now = replayNow(), scores = [], det = {}, CW = E.CALENDARS[L.settings.calendar].weeks;
+  const inWindow = (sp, w) => (CW[sp] || []).some(([a, b]) => w >= a && w <= b);      // a sport only counts in its league weeks
   for (let w = 1; w <= now; w++){
     const key = replayKey(w); det[w] = [];
     for (let t = 0; t < T; t++) for (const sp of SPORTS){
+      if (!inWindow(sp, w)) continue;
       const ps = roster(t).filter(p => p.sport === sp && !p.coach && !p.missing && (E.hasK(L.settings) || !E.isK(p)));
       const m = E.multFor(sp, L.settings), entries = ps.map(p => ({ p, pts: wkNative(p.id, key) * m }));
       if (!entries.some(e => e.pts)) continue;
@@ -1207,7 +1209,7 @@ function renderActivity(){
 }
 
 /* ---------- scoring methods to compare (standings only; the league itself scores Balanced) ---------- */
-const METHODS = [["bal", "Balanced", "The league's scoring: each sport weighted so it decides about a quarter of the title."],
+const METHODS = [["bal", "League scoring", "Each sport weighted so an average team scores about the same in all four."],
   ["raw", "Own scoring", "Every sport at its own values, no weights."],
   ["equal", "Equal share", "Each sport scaled so it is exactly 25% of all points scored in the league."],
   ["rank", "Sport ranks", "In each sport, 1st place gets one point per team down to 1 for last; most points wins."],
@@ -1682,7 +1684,7 @@ function rulesHtml(){
     <div class="tw"><table><tbody>${SPORTS.map(sp => `<tr><td>${lgTag(sp)}</td><td style="white-space:normal">${slots(sp)}${note(sp)}</td></tr>`).join("")}</tbody></table></div></div>
     <div class="scoregrid">${SPORTS.map(sp => `<div class="sc"><div class="head">${lgTag(sp)}</div>
       <table><tbody>${E.NATIVE[sp].filter(([l]) => E.hasK(st) || !/^(FG|Extra point|Missed FG)/.test(l)).map(([l, v]) => { const x = Math.round(v * E.multFor(sp, st) * 100) / 100; return `<tr><td>${l}</td><td class="n">${x > 0 ? "+" : ""}${x}</td></tr>`; }).join("")}</tbody></table></div>`).join("")}</div>
-    <div class="panel"><p>Every value above is in league points. Hockey keeps its usual values and baseball is within a few percent of its own; football is multiplied by ${f1(E.multFor("NFL", st))} and basketball by ${(Math.round(E.multFor("NBA", st) * 100) / 100)}, so each sport decides about a quarter of the title.</p>
+    <div class="panel"><p>Every value above is in league points. Hockey keeps its usual values; football is multiplied by ${f1(E.multFor("NFL", st))}, basketball by ${(Math.round(E.multFor("NBA", st) * 100) / 100)} and baseball by ${(Math.round(E.multFor("MLB", st) * 100) / 100)}, so an average team scores about the same in all four sports.</p>
     <h3>Bonuses</h3><p>Podium in each sport when its season ends: +${B.podium.join(" / +")}. Weekly high score: +${B.weeklyPerSport} per sport playing that week.${E.allFourWeeks(st).length ? ` Scoring in all four sports in week ${E.allFourWeeks(st).join(" or ")}: +${B.allFour}.` : ""}${coachTxt}${cm ? ` Coaches pay +${B.coach.playoffs} for the playoffs, +${B.coach.final} for the final, +${B.coach.title} for the title, ${B.coach.miss} for missing the playoffs and ${B.coach.bottom3} for a bottom-3 finish.` : ""}</p></div>`;
 }
 /* ---------- your account: picture, team name, your name, team code ---------- */

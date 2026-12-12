@@ -802,11 +802,17 @@ function divisorFor(sport, settings){
   }
   return sport !== "NFL" && hasK(settings) ? +(d * KICKER_DIV).toFixed(2) : d;
 }
-/* League points: hockey keeps its own values (baseball lands within a few percent of its own),
-   football is scaled up and basketball down by the same balance, so each sport still decides
-   about a quarter of the title. ptScale = how much one football point is worth in league points. */
-const ptScale = settings => divisorFor("NHL", settings || {});
-function multFor(sport, settings){ return ptScale(settings) / divisorFor(sport, settings || {}); }
+/* League points: equal share. Each sport is weighted so an average team's season total is the
+   same in all four, so each sport makes up about a quarter of all points scored. EQUAL holds an
+   average team's season lineup total in each sport's own scoring (native points), by calendar and
+   lineup format ("_" = leagues from before formats; "_kc" = with the kickers / catcher options),
+   measured by replaying the last 12 months of real weekly box scores on simulated 4-, 8- and 12-team
+   drafts (scripts/calibrate.js). Hockey keeps its own values (x1); the others are scaled to match it.
+   ptScale = what one standard football point is worth in league points (bonuses scale with it). */
+const EQUAL = {"A": {"NFL": {"k": 2026, "flex": 2024, "_": 2003, "_kc": 2025}, "NBA": {"g3": 27450, "g4": 26897, "_": 27105, "_kc": 27738}, "NHL": {"f6": 8919, "f5": 8603, "flex": 9079, "_": 8956, "_kc": 9005}, "MLB": {"pos": 12495, "inf": 12126, "_": 11285, "_kc": 10996}}, "C": {"NFL": {"k": 2209, "flex": 2247, "_": 2222, "_kc": 2237}, "NBA": {"g3": 30514, "g4": 29599, "_": 30038, "_kc": 29928}, "NHL": {"f6": 9481, "f5": 9251, "flex": 9645, "_": 9579, "_kc": 9513}, "MLB": {"pos": 10740, "inf": 10361, "_": 9591, "_kc": 9437}}, "B": {"NFL": {"k": 2234, "flex": 2225, "_": 2195, "_kc": 2280}, "NBA": {"g3": 29875, "g4": 29550, "_": 29871, "_kc": 30028}, "NHL": {"f6": 9436, "f5": 9099, "flex": 9621, "_": 9464, "_kc": 9409}, "MLB": {"pos": 12495, "inf": 12218, "_": 11391, "_kc": 10936}}};
+const eqKey = (sp, s) => { const f = fmtOf(s, sp); if (f) return f; if (sp === "NFL") return s && s.kickers ? "_kc" : "_"; if (sp === "MLB") return s && s.catcherSlot ? "_kc" : "_"; return "_"; };
+function multFor(sport, settings){ const s = settings || {}, T = EQUAL[s.calendar] || EQUAL.C; return T.NHL[eqKey("NHL", s)] / T[sport][eqKey(sport, s)]; }
+const ptScale = settings => multFor("NFL", settings);
 const bonusFor = settings => { const k = ptScale(settings), r = x => Math.round(x * k);
   return { podium: BONUS.podium.map(r), weeklyPerSport: Math.round(BONUS.weeklyPerSport * k * 10) / 10, allFour: r(BONUS.allFour),
            coach: Object.fromEntries(Object.entries(BONUS.coach).map(([a, x]) => [a, r(x)])) }; };
