@@ -216,6 +216,24 @@ create or replace function whoami(p_code text) returns json language sql stable 
     (select json_build_object('admin', true) from admin_secrets where code = upper(trim(p_code))))
 $$;
 
+-- When the pick on the clock is due: the same rule as clock.js (overnight pause = midnight-8am Eastern doesn't count).
+create or replace function ql_deadline(lid uuid) returns timestamptz language plpgsql stable security definer set search_path = quad as $$
+declare lg leagues; t timestamptz; left_ interval; loc timestamp; seg interval; g int := 0;
+begin
+  select * into lg from leagues where id = lid;
+  t := case when exists (select 1 from picks where league_id = lid) then lg.clock_from else greatest(lg.clock_from, lg.draft_start) end;
+  left_ := make_interval(secs => lg.clock_hours * 3600);
+  if not lg.pause_overnight then return t + left_; end if;
+  while left_ > interval '0' and g < 200 loop
+    g := g + 1; loc := t at time zone 'America/New_York';
+    if extract(hour from loc) < 8 then t := (date_trunc('day', loc) + interval '8 hours') at time zone 'America/New_York'; continue; end if;
+    seg := least((date_trunc('day', loc) + interval '1 day') - loc, left_);
+    t := t + seg; left_ := left_ - seg;
+  end loop;
+  return t;
+end $$;
+revoke all on function ql_deadline(uuid) from public, anon, authenticated;
+
 -- Everything the site shows. Waiver bids stay private until processed.
 create or replace function league_state(p_league uuid) returns json language sql stable security definer set search_path = quad as $$
   select json_build_object(
@@ -224,7 +242,7 @@ create or replace function league_state(p_league uuid) returns json language sql
                  'pause_overnight', pause_overnight, 'draft_start', draft_start, 'clock_from', clock_from, 'paused', paused, 'owed', owed)
                from leagues where id = p_league),
     -- an auto-drafting team's queue is shared with league members' browsers so any of them can make its pick
-    'teams', (select coalesce(json_agg(json_build_object('slot', slot, 'name', name, 'owner', owner, 'av', avatar_v, 'auto', auto, 'faab', faab, 'aq', case when auto <> 'off' then queue end) order by slot), '[]') from teams where league_id = p_league),
+    'teams', (select coalesce(json_agg(json_build_object('slot', slot, 'name', name, 'owner', owner, 'av', avatar_v, 'auto', auto, 'faab', faab, 'aq', case when auto <> 'off' or (slot = (ql_clock(p_league)->>'slot')::int and now() > ql_deadline(p_league)) then queue end) order by slot), '[]') from teams where league_id = p_league),
     'picks', (select coalesce(json_agg(json_build_object('n', n, 'slot', slot, 'id', player_id, 'at', made_at, 'auto', auto, 'kind', kind) order by n), '[]') from picks where league_id = p_league),
     -- during the draft, rosters are just the picks, so holdings are only sent once it's over (keeps polling light)
     'holdings', case when ql_done(p_league) then (select coalesce(json_agg(json_build_object('slot', slot, 'id', player_id, 'since', since, 'until', until, 'how', how)), '[]') from holdings where league_id = p_league) else '[]'::json end,
@@ -379,8 +397,11 @@ begin
   ck := ql_clock(lid);
   if (ck->>'done')::boolean then raise exception 'The draft is over.'; end if;
   select * into tm from teams where league_id = lid and slot = (ck->>'slot')::int;
-  if tm.auto = 'off' then raise exception 'That team is not on auto-draft.'; end if;
-  if tm.auto = 'queue' and not (p_player = any(tm.queue)) then raise exception 'Queue auto-draft only takes queued players.'; end if;
+  -- any league member's browser may also make the pick once the clock has run out (the GitHub job is only a backup)
+  if now() < ql_deadline(lid) + interval '1 minute' then
+    if tm.auto = 'off' then raise exception 'That team is not on auto-draft.'; end if;
+    if tm.auto = 'queue' and not (p_player = any(tm.queue)) then raise exception 'Queue auto-draft only takes queued players.'; end if;
+  end if;
   return ql_insert_pick(lid, tm.slot, p_player, true, p_n, p_completes);
 end $$;
 
