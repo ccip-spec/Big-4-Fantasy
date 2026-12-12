@@ -43,6 +43,9 @@ const SHOTS = process.env.SHOTS || "";
   await t1.goto(BASE + `#/league/${lid}/players`); await t1.waitForSelector("[data-claim]");
   await t1.click("[data-claim]"); await t1.waitForSelector("#cl-go");
   if (SHOTS) await t1.screenshot({ path: SHOTS + "/claim.png" });
+  const blocked = await t1.$eval("#cl-go", e => e.disabled), why = await t1.textContent("#cl-when");
+  ck("claim form blocks a drop that would open a starting slot", !blocked || /open starting slot|bench/.test(why), why);
+  for (const v of await t1.$$eval("#cl-drop option", os => os.map(o => o.value))){ if (!(await t1.$eval("#cl-go", e => e.disabled))) break; await t1.selectOption("#cl-drop", v); await t1.waitForTimeout(50); }
   await t1.fill("#cl-bid", "7"); await t1.click("#cl-go"); await t1.waitForTimeout(800);
   ck("claim submitted from player card", sql(`select bid from claims where league_id='${lid}' and slot=0 and status='pending'`) === "7");
   // drop a player from his card; the drop is pending until his week ends
