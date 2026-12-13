@@ -31,7 +31,7 @@ async function run(leagues){
       const expired = Date.now() >= +C.deadline(new Date(from), +lg.clock_hours, lg.pause_overnight);
       const p = expired || team.auto === "full" ? choosePick(M, lg.picks, team.queue, true, sl) : team.auto === "queue" ? choosePick(M, lg.picks, team.queue, false, sl) : null;
       if (!p){ if (didCoach) continue; break; }
-      const mine = lg.picks.filter(x => x.slot === sl.t && (x.kind || "player") === "player").map(x => M.byId.get(x.id)).filter(Boolean);
+      const mine = lg.picks.filter(x => x.slot === sl.t && ["player", "keeper"].includes(x.kind || "player")).map(x => M.byId.get(x.id)).filter(Boolean);
       const completes = p.coach ? null : E.completesLineup(mine, p, M.settings);
       try { await rpc("job_auto_pick", { p_league: lg.id, p_player: p.id, p_n: snakeCount(lg), p_completes: completes }); }
       catch(e){ console.log(lg.id, "pick failed:", e.message); break; }

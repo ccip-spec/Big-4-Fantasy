@@ -37,7 +37,7 @@ const SHOTS = process.env.SHOTS || "";
   ck("draft finished", sql(`select count(*) from picks where league_id='${lid}'`) === String(st.mainPicks));
   const t1 = await page(); await t1.goto(BASE + "#/join/" + codes[0]); await t1.waitForSelector("#tab");
   await t1.waitForSelector("#celebrate.hidden", { state: "attached", timeout: 6000 }).catch(() => {});
-  await t1.goto(BASE + `#/league/${lid}/league`); await t1.waitForSelector('[data-lv="draft"]'); await t1.click('[data-lv="draft"]'); await t1.waitForSelector(".panel h2");
+  await t1.goto(BASE + `#/league/${lid}/draft`); await t1.waitForSelector('[data-ddv="grades"]'); await t1.click('[data-ddv="grades"]'); await t1.waitForSelector(".panel h2");
   ck("draft recap with grades", /Draft recap/.test(await t1.textContent("#tab")) && (await t1.$$(".grade")).length === 3);
   if (SHOTS) await t1.screenshot({ path: SHOTS + "/recap.png" });
   await t1.goto(BASE + `#/league/${lid}/players`); await t1.waitForSelector("[data-claim]");

@@ -215,7 +215,7 @@ function leagueList(){
 /* ---------- home ---------- */
 function draftStatus(st, slot){
   const S = st.league.settings, after = E.coachMode(S) === "after";
-  const np = st.picks.filter(p => (p.kind || "player") === "player" || after).length, total = st.league.plan.length, owed = st.league.owed || [];
+  const np = st.picks.filter(p => (p.kind || "player") === "player" || (after && p.kind !== "keeper")).length, total = st.league.plan.length, owed = st.league.owed || [];
   if (Date.now() < +new Date(st.league.draft_start)) return { txt: "Draft opens " + when(st.league.draft_start) };
   if (np >= total && !owed.length) return { txt: `Draft complete · ${S.teams} teams` };
   const up = slot !== null && slot !== undefined && (st.league.plan[np] === slot || owed.some(o => o.slot === slot));
@@ -290,6 +290,7 @@ function renderCreate(mock){
         <label class="fld">Computer pick speed <select id="c-speed"><option value="0">Instant</option><option value="350" selected>Fast</option><option value="1400">Watch every pick</option></select></label>` : ""}
       <label class="fld">Bench <select id="c-bench">${[16, 18, 20, 24, 30, 36, 40].map(n => `<option${n === 18 ? " selected" : ""}>${n}</option>`).join("")}</select></label>
       <label class="fld">Bench limit per sport <select id="c-bcap"></select></label>
+      <label class="fld">Bench minimum per sport <select id="c-bmin"></select></label>
       <label class="fld">Schedule <select id="c-cal"><option value="A" selected>Full Year · Jan 1–Dec 31, 2027</option><option value="C">Seasonal Schedule · NFL to NFL</option><option value="B">Seasonal Schedule · NFL to World Series</option></select></label>
       ${mock ? "" : `<label class="fld">Pick clock <select id="c-clock"><option value="1">1 hour</option><option value="4">4 hours</option><option value="8">8 hours</option><option value="12" selected>12 hours</option><option value="24">24 hours</option></select></label>
       <label class="fld">Draft opens <input type="datetime-local" id="c-start" value="${localInput(start)}"></label>
@@ -325,6 +326,9 @@ function renderCreate(mock){
     const bn = +$("c-bench").value, minCap = Math.ceil(bn / 4), curCap = $("c-bcap").value;
     $("c-bcap").innerHTML = `<option value="0">No limit</option>` + [0, 1, 2, 3, 4].map(k => minCap + k).map(n => `<option value="${n}">${n}</option>`).join("");
     $("c-bcap").value = curCap && [...$("c-bcap").options].some(o => o.value === curCap) ? curCap : String(minCap + 1);
+    const curMin = $("c-bmin").value || "0";
+    $("c-bmin").innerHTML = [...Array(Math.min(4, Math.floor(bn / 4)) + 1).keys()].map(n => `<option value="${n}">${n ? n : "None"}</option>`).join("");
+    $("c-bmin").value = [...$("c-bmin").options].some(o => o.value === curMin) ? curMin : "0";
     const st = createSettings(mock), R = E.roundsFor(st), tx = st.tx;
     if (!mock){ $("c-wvset").classList.toggle("hidden", !tx.waivers); $("c-faab-l").classList.toggle("hidden", tx.waiver !== "faab");
       const dyn = lt === "dynasty", draftNext = lt === "keepers" || (dyn && $("c-rook").value === "draft");
@@ -365,6 +369,7 @@ function createSettings(mock){
           waiver: mock ? "faab" : $("c-wv").value, faab: mock ? 0 : Math.max(0, Math.floor(+$("c-faab").value || 0)) } };
   if (coach !== "none") st.coachMode = coach;
   st.benchCap = +$("c-bcap").value || 0;
+  if (+$("c-bmin").value) st.benchMin = +$("c-bmin").value;
   st.ltype = radio("c-lt") || "redraft";
   if (st.ltype !== "redraft"){ const c = (window.QuadSnapshot.calendars || {})[st.calendar]; if (c && c.start) st.nextSeason = String(new Date(+new Date(c.start + "T12:00:00Z") + 14 * 864e5).getUTCFullYear() + 1); }
   if (!mock && st.ltype !== "redraft"){
@@ -410,6 +415,9 @@ async function refresh(force, quiet){
   if (L.mock){ L.code = M.codeOf(id); L.cc = null; L.me = (M.list().find(m => m.id === id) || {}).me; }
   else { L.code = teamCode(id); L.cc = commishCode(id); L.me = L.code ? (codes().find(c => c.code === L.code) || {}).slot : null; }
   if (L.me === undefined) L.me = null;
+  if (L.settings.next && !L.mock){ let moved = false;   // this season is over: our codes now open the next one
+    for (const c of codes()) if (c.league_id === id){ saveCode(Object.assign({}, c, { league_id: L.settings.next })); moved = true; }
+    if (moved){ L.code = null; L.cc = null; L.me = null; } }
   if (rebuild) Object.assign(L, buildCtx(L.settings, st.writeins));
   L.plan = E.draftPlan(L.settings, L.settings.seed);
   L.cm = E.coachMode(L.settings);
@@ -426,7 +434,7 @@ async function refresh(force, quiet){
   L.tx = L.settings.tx || { mode: "none" };
   // on the clock: the next pick in the order (same rule as ql_clock). "earned" coach picks are free picks
   // outside the order: a team that fills a sport's lineup takes that sport's coach when it's first in line.
-  const np = st.picks.filter(p => (p.kind || "player") === "player" || L.cm === "after").length;
+  const np = st.picks.filter(p => (p.kind || "player") === "player" || (L.cm === "after" && p.kind !== "keeper")).length;
   L.owed = (st.league.owed || []).slice().sort((a, b) => a.n - b.n);
   L.coachLine = {}; for (const o of L.owed) if (!L.coachLine[o.sport]) L.coachLine[o.sport] = o;
   L.n = st.picks.length; L.np = np; L.total = L.plan.length;
@@ -574,7 +582,7 @@ const myWatch = () => ((L.mine && L.mine.watch) || []).filter(id => !L.taken.has
 // Picks left vs open starting slots: when they're equal you can only draft players who fill one.
 function lockInfo(t){
   if (t === null || t === undefined || t < 0 || !L.slotNow || L.slotNow.phase !== "main") return { locked: false, open: [], left: 0 };
-  const st = E.rosterState(roster(t), L.settings), left = mainLeft(t), open = E.openSlots(st, L.settings);
+  const st = E.rosterState(roster(t), L.settings), left = mainLeft(t), open = E.openSlots(st, L.settings).concat(SPORTS.flatMap(sp => Array((st.short || {})[sp] || 0).fill({ sport: sp, slot: "bench" })));
   return { locked: left > 0 && st.required >= left, open, left, required: st.required };
 }
 
@@ -585,6 +593,7 @@ function tabs(){
   if (drafting && L.mine && !L.mock) t.push(["queue", "Queue"]);
   if (!L.mock) t.push(["activity", "Activity"]);
   t.push(["league", "League"], ["team", hasMe() ? "My team" : "Teams"], ["players", "Players"]);
+  if (!drafting) t.push(["draft", "Draft"]);
   if (L.cc || L.mock) t.push(["settings", L.mock ? "Mock" : "Settings"]);
   return t;
 }
@@ -604,12 +613,12 @@ function render(){
   L.stale = false;
   $("h-phase").textContent = L.done ? "" : !L.started ? "Draft opens " + when(lg.draft_start) : lg.paused ? "Draft paused" : `Pick ${Math.min(L.np + 1, L.total)} of ${L.total}`;
   $("view").innerHTML = `<div class="lghead"><h1>${esc(lg.name)}</h1>${meChip()}</div>
-    <nav class="tabs" role="tablist">${tabs().map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${l}${k === "activity" ? ` <span class="ct" data-chatct></span>` : ""}</button>`).join("")}</nav>${bindBar()}<div id="tab"></div>`;
+    ${L.settings.next ? `<div class="bindbar"><span>This season is over.</span><a class="act primary" href="#/league/${encodeURIComponent(L.settings.next)}">Go to next season</a></div>` : ""}<nav class="tabs" role="tablist">${tabs().map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${l}${k === "activity" ? ` <span class="ct" data-chatct></span>` : ""}</button>`).join("")}</nav>${bindBar()}<div id="tab"></div>`;
   const ICON = { draft: "▦", queue: "☰", activity: "✉", league: "≡", team: "◉", players: "☺", settings: "⚙" };
   $("bottomnav").innerHTML = tabs().map(([k, l]) => `<button data-tab="${k}" aria-selected="${k === tab}"><i>${ICON[k] || "•"}</i><span>${l.replace("Draft board", "Draft")}</span>${k === "activity" ? `<b data-chatct></b>` : ""}</button>`).join("");
   $("bottomnav").classList.remove("hidden"); document.body.classList.add("hasnav");
   document.querySelectorAll("nav.tabs [data-tab], #bottomnav [data-tab]").forEach(b => b.onclick = () => { location.hash = `#/league/${encodeURIComponent(L.id)}/${b.dataset.tab}`; });
-  ({ draft: renderDraft, queue: renderQueue, activity: renderActivity, team: renderTeam, league: renderLeague, players: () => renderPlayers($("tab")), settings: renderSettings, account: renderAccount }[tab] || renderDraft)();
+  ({ draft: () => L.done ? renderDraftDone() : renderDraft(), queue: renderQueue, activity: renderActivity, team: renderTeam, league: renderLeague, players: () => renderPlayers($("tab")), settings: renderSettings, account: renderAccount }[tab] || renderDraft)();
   wireBind();
   if (!L.mock) startChat(); badgeChat();
   tick();
@@ -689,8 +698,8 @@ function lockBar(){
   if (!hasMe() || L.done || !L.slotNow) return "";
   const li = lockInfo(L.me); if (!li.left) return "";
   const list = li.open.map(o => `${o.sport} ${o.slot}`).join(", ");
-  if (li.locked) return `<div class="lockbar"><b>Locked to your open starting slots.</b> ${li.left} pick${li.left === 1 ? "" : "s"} left and ${li.required} open slot${li.required === 1 ? "" : "s"}: ${esc(list)}. You can only draft players who fill one.</div>`;
-  if (li.required && li.left - li.required <= 3) return `<div class="warnbar">${li.left} picks left, ${li.required} open starting slot${li.required === 1 ? "" : "s"} (${esc(list)}). With ${li.left - li.required} spare pick${li.left - li.required === 1 ? "" : "s"}, the room will lock you into filling them.</div>`;
+  if (li.locked) return `<div class="lockbar"><b>Locked to the spots you still have to fill.</b> ${li.left} pick${li.left === 1 ? "" : "s"} left and ${li.required} open slot${li.required === 1 ? "" : "s"}: ${esc(list)}. You can only draft players who fill one.</div>`;
+  if (li.required && li.left - li.required <= 3) return `<div class="warnbar">${li.left} picks left, ${li.required} spot${li.required === 1 ? "" : "s"} still to fill (${esc(list)}). With ${li.left - li.required} spare pick${li.left - li.required === 1 ? "" : "s"}, the room will lock you into filling them.</div>`;
   return "";
 }
 function renderDraft(){
@@ -735,7 +744,7 @@ function catchupHtml(){
 }
 function recentPicksHtml(n){
   return L.st.picks.slice(-n).reverse().map(x => { const p = L.byId.get(x.id) || { id: x.id, name: x.id.split(":").pop(), sport: x.id.split(":")[0], pos: [], team: "" }, pl = L.plan[x.n];
-    return `<div class="cu-row${x.slot === L.me ? " me" : ""}"><span class="pk">${pl ? `${pl.round + 1}.${String(x.n % L.settings.teams + 1).padStart(2, "0")}` : x.n + 1}</span>${pcell(p, x.auto ? " · auto" : "")}<span class="cu-t">${tname(x.slot)}<small>${esc(ago(x.at))}</small></span></div>`; }).join("")
+    return `<div class="cu-row${x.slot === L.me ? " me" : ""}"><span class="pk">${x.kind === "keeper" ? "K" : pl ? `${pl.round + 1}.${String(x.n % L.settings.teams + 1).padStart(2, "0")}` : x.n + 1}</span>${pcell(p, x.auto ? " · auto" : "")}<span class="cu-t">${tname(x.slot)}<small>${esc(ago(x.at))}</small></span></div>`; }).join("")
     || `<p class="hint" style="padding:8px 0">No picks yet.</p>`;
 }
 const ago = d => { const m = Math.round((Date.now() + (L.skew || 0) - new Date(d)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
@@ -849,6 +858,8 @@ function lineupOf(t, sp){
   const used = new Set(lu.fills.filter(f => f.player).map(f => f.player.id));
   return { fills: lu.fills, bench: mine.filter(p => !used.has(p.id)).sort((a, b) => L.val.proj(b) - L.val.proj(a)), coach: roster(t).find(p => p.coach && p.sport === sp) };
 }
+// the coach bonus a team has been paid in a sport ("+25"), once that sport's result is in
+const coachPaid = (t, sp) => { const r = (L.st.scores || []).find(x => x.slot === t && x.sport === "HC-" + sp); return r ? `<span title="Coach bonus">${+r.pts > 0 ? "+" : ""}${f0(+r.pts)}</span>` : ""; };
 function rosterCards(t, compact){
   const need = hasMe() && t === L.me && !L.done ? new Set() : null;
   // after the draft, once there are scores: each player's lineup points this year instead of a projection
@@ -857,7 +868,7 @@ function rosterCards(t, compact){
     return `<div class="rsport ${sp}"><div class="hd"${L.done && curTab() === "team" ? ` data-ts="${sp}" style="cursor:pointer"` : ""}><span>${lgTag(sp)}${L.done ? ` <span class="cnt">(${full + x.bench.length})</span>` : ""}</span>${L.done ? "" : `<span class="cnt${full === x.fills.length ? " full" : ""}">${full}/${x.fills.length} starters</span>`}</div>` +
       x.fills.map(f => `<div class="srow${f.player ? "" : " need"}"><span class="sn">${esc(f.slot)}</span>${f.player ? pcell(f.player) : `<span class="empty">open</span>`}<span class="pv">${f.player ? pv(f.player) : ""}</span></div>`).join("") +
       (x.bench.length ? `<div class="subhd">Bench · ${x.bench.length}</div>` + x.bench.map(p => `<div class="srow bn"><span class="sn">${esc(posGroup(p))}</span>${pcell(p)}<span class="pv">${pv(p)}</span></div>`).join("") : "") +
-      (L.settings.coaches ? `<div class="srow bn"><span class="sn">HC</span>${x.coach ? pcell(x.coach) : `<span class="empty">no coach yet</span>`}<span class="pv"></span></div>` : "") + `</div>`; }).join("");
+      (L.settings.coaches ? `<div class="srow bn"><span class="sn">HC</span>${x.coach ? pcell(x.coach) : `<span class="empty">no coach yet</span>`}<span class="pv">${x.coach ? coachPaid(t, sp) : ""}</span></div>` : "") + `</div>`; }).join("");
 }
 function rosterSide(){
   const t = sideTeam, R = roster(t), bench = R.filter(p => !p.coach).length - SPORTS.reduce((a, sp) => a + lineupOf(t, sp).fills.filter(f => f.player).length, 0);
@@ -869,20 +880,38 @@ function renderGrid(){
   $("dv").innerHTML = `<div class="row" style="justify-content:flex-end;margin-bottom:8px"><span class="legend">${SPORTS.map(sp => `<span class="sw s-${sp}"></span>${sp}`).join(" ")}</span></div><div class="gridwrap" id="d-gridwrap"><table class="grid" id="d-grid"></table></div>`;
   const T = L.settings.teams, rounds = [], byPlan = new Map(), coachOf = {}, after = L.cm === "after";
   L.plan.forEach((sl, k) => { (rounds[sl.round] ||= { sl, first: k, picks: new Array(T) }).picks[sl.t] = k; });
-  let k = 0; for (const x of L.st.picks){ if (!after && (x.kind || "player") === "coach") coachOf[x.slot + "|" + x.id.split(":")[0]] = x; else byPlan.set(k++, x); }
+  const keptBy = {}; let k = 0;
+  for (const x of L.st.picks){ if (x.kind === "keeper") (keptBy[x.slot] ||= []).push(x); else if (!after && (x.kind || "player") === "coach") coachOf[x.slot + "|" + x.id.split(":")[0]] = x; else byPlan.set(k++, x); }
   const onPlan = L.slotNow ? L.np : -1, owedKey = new Set(L.owed.map(o => o.slot + "|" + o.sport));
   const cell = (x, now, mine, label) => { const p = x ? (L.byId.get(x.id) || { name: x.id.split(":").pop(), sport: x.id.split(":")[0], pos: [], id: x.id }) : null;
     const cls = ["cell", p ? "s-" + p.sport : "", now ? "now" : "", mine ? "mine" : ""].join(" ");
     return `<td class="${cls}" title="${p ? esc(p.name) + (x.auto ? " (auto-pick)" : "") : label}"${p && p.id ? ` data-card="${esc(p.id)}" style="cursor:pointer"` : ""}>${p ? `<b>${esc(shortName(p.name))}</b><i>${p.coach ? "HC" : p.pos.join("/")} · ${esc(p.team || "")}${x.auto ? " · auto" : ""}</i>` : `<i class="pk">${now ? "on the clock" : label}</i>`}</td>`; };
   const cols = L.settings.order || [...Array(T).keys()];
   const head = `<thead><tr><th class="rd">Rd</th>${cols.map(t => `<th class="${t === L.me ? "mine" : ""}" title="${esc(teamName(t))}">${esc(teamName(t))}</th>`).join("")}</tr></thead>`;
-  let body = rounds.map((r, ri) => `<tr data-r="${ri}"${r.sl.phase !== "main" ? ' class="special"' : ""}><th class="rd">${r.sl.phase === "main" ? ri + 1 : r.sl.phase === "K" ? "K" : r.sl.sport ? r.sl.sport + " HC" : "HC"}</th>` +
+  const nk = Math.max(0, ...Object.values(keptBy).map(a => a.length));
+  let body = [...Array(nk).keys()].map(i => `<tr class="special"><th class="rd">Kept</th>${cols.map(t => cell((keptBy[t] || [])[i], false, t === L.me, "")).join("")}</tr>`).join("") + rounds.map((r, ri) => `<tr data-r="${ri}"${r.sl.phase !== "main" ? ' class="special"' : ""}><th class="rd">${r.sl.phase === "main" ? ri + 1 : r.sl.phase === "K" ? "K" : r.sl.sport ? r.sl.sport + " HC" : "HC"}</th>` +
     cols.map(t => { const n = r.picks[t]; return cell(byPlan.get(n), n === onPlan, t === L.me, `${ri + 1}.${String(n - r.first + 1).padStart(2, "0")}`); }).join("") + `</tr>`).join("");
   if (L.cm === "earned") body += SPORTS.map(sp => `<tr class="special" data-r="c${sp}"><th class="rd">${sp} HC</th>` +
     cols.map(t => cell(coachOf[t + "|" + sp], owedKey.has(t + "|" + sp), t === L.me, "fill lineup")).join("") + `</tr>`).join("");
   $("d-grid").innerHTML = head + `<tbody>${body}</tbody>`;
   const r = L.slotNow ? String(L.slotNow.round) : null;
   if (r !== null){ const row = $("d-grid").querySelector(`tr[data-r="${r}"]`), wrap = $("d-gridwrap"); if (row) wrap.scrollTop = Math.max(0, row.offsetTop - wrap.clientHeight / 2); gridScrolled = r; }
+}
+/* After the draft: the board and every pick in order. */
+let doneView = "board";
+function renderDraftDone(){
+  const views = [["board", "Board"], ["picks", "Picks in order"], ["grades", "Grades"]];
+  $("tab").innerHTML = `<div class="panel"><div class="subtabs">${views.map(([k, l]) => `<button data-ddv="${k}" aria-selected="${k === doneView}">${l}</button>`).join("")}</div><div id="dv"></div></div>`;
+  document.querySelectorAll("[data-ddv]").forEach(b => b.onclick = () => { doneView = b.dataset.ddv; renderDraftDone(); });
+  if (doneView === "board") renderGrid();
+  else if (doneView === "grades") $("dv").innerHTML = recapHtml();
+  else {
+    const T = L.settings.teams;
+    $("dv").innerHTML = `<div class="plist"><table><thead><tr><th class="n">Pick</th><th class="n">Rd</th><th>Team</th><th>Player</th><th>Pos</th></tr></thead><tbody>` +
+      L.st.picks.map((x, i, a) => { const p = L.byId.get(x.id) || { id: x.id, name: x.id.split(":").pop(), sport: x.id.split(":")[0], pos: [], team: "" }, pl = L.plan[x.n], nk = a.filter(y => y.kind === "keeper").length;
+        return `<tr class="${x.slot === L.me ? "me" : ""}"><td class="n pos">${x.kind === "keeper" ? "" : i + 1 - nk}</td><td class="n pos">${x.kind === "keeper" ? "Kept" : pl ? `${pl.round + 1}.${String(x.n % T + 1).padStart(2, "0")}` : ""}</td><td>${esc(teamName(x.slot))}</td><td>${pcell(p, x.auto ? " · auto" : "")}</td><td class="pos">${p.coach ? "HC" : `${esc(p.sport)} ${esc(p.pos.join("/"))}`}</td></tr>`; }).join("") +
+      `</tbody></table></div>`;
+  }
 }
 function renderLog(){
   $("dv").innerHTML = `<div class="plist"><table><thead><tr><th class="n">#</th><th>Team</th><th>Player</th><th>When</th></tr></thead><tbody>` +
@@ -1028,7 +1057,9 @@ function tradeProblems(t, out, inn){
   const ids = L.rosters[t].filter(id => !L.pendingOut.some(h => h.id === id && h.slot === t) && !out.includes(id)).concat(inn);
   const ps = ids.map(id => L.byId.get(id)).filter(p => p && !p.coach), st = E.rosterState(ps, L.settings), cap = E.benchCapOf(L.settings), who = t === L.me ? "You" : teamName(t), out2 = [];
   if (inn.length > out.length && ps.length > rosterMax(t)) out2.push(`${who} would have ${ps.length} players; the roster holds ${rosterMax(t)}.`);
-  if (st.required) out2.push(`${who} would have an open starting slot (${E.openSlots(st, L.settings).map(o => o.sport + " " + o.slot).join(", ")}).`);
+  if (st.open) out2.push(`${who} would have an open starting slot (${E.openSlots(st, L.settings).map(o => o.sport + " " + o.slot).join(", ")}).`);
+  const shortBy = SPORTS.filter(sp => (st.short || {})[sp] > 0);
+  if (shortBy.length) out2.push(`${who} would have fewer than ${E.benchMinOf(L.settings)} bench players in ${shortBy.join(", ")}.`);
   if (cap) for (const sp of SPORTS) if (E.benchOf(sp, st) > cap) out2.push(`${who} would have ${E.benchOf(sp, st)} ${sp} bench players; the limit is ${cap}.`);
   return out2;
 }
@@ -1174,7 +1205,8 @@ function scoreTotals(){
   const BN = E.bonusFor(L.settings);
   const T = L.settings.teams, cal = L.settings.calendar, bySport = Array.from({ length: T }, () => [0,0,0,0]), weeks = {};
   const open = new Set();
-  for (const r of SR){ const si = SPORTS.indexOf(r.sport); if (si < 0) continue; bySport[r.slot][si] += +r.pts; (weeks[r.w] ||= Array.from({ length: T }, () => [0,0,0,0]))[r.slot][si] += +r.pts; if (!r.final) open.add(r.w); }
+  const coach = new Array(T).fill(0);
+  for (const r of SR){ if (String(r.sport).startsWith("HC-")){ coach[r.slot] += +r.pts; continue; } const si = SPORTS.indexOf(r.sport); if (si < 0) continue; bySport[r.slot][si] += +r.pts; (weeks[r.w] ||= Array.from({ length: T }, () => [0,0,0,0]))[r.slot][si] += +r.pts; if (!r.final) open.add(r.w); }
   const played = Object.keys(weeks).map(Number).filter(w => !open.has(w)), last = played.length ? Math.max(...played) : 0;
   const weekly = new Array(T).fill(0), wins = new Array(T).fill(0), all4 = new Array(T).fill(0), podium = new Array(T).fill(0), medals = Array.from({ length: T }, () => ({}));
   for (const w of played){
@@ -1186,8 +1218,8 @@ function scoreTotals(){
     const order = [...Array(T).keys()].sort((a,b) => bySport[b][si] - bySport[a][si]), end = Math.max(...E.weekRange(sp, cal));
     if (last >= end && !open.size) BN.podium.forEach((b, i) => { podium[order[i]] += b; medals[order[i]][sp] = i + 1; });
   });
-  const base = bySport.map(r => r.reduce((a,b) => a + b, 0)), total = base.map((v, t) => v + weekly[t] + all4[t] + podium[t]);
-  return { bySport, weekly, wins, all4, podium, medals, total, rank: [...Array(T).keys()].sort((a,b) => total[b] - total[a]), last, weeks, open };
+  const base = bySport.map(r => r.reduce((a,b) => a + b, 0)), total = base.map((v, t) => v + weekly[t] + all4[t] + podium[t] + coach[t]);
+  return { bySport, weekly, wins, all4, podium, coach, medals, total, rank: [...Array(T).keys()].sort((a,b) => total[b] - total[a]), last, weeks, open };
 }
 /* ---------- queue (while the draft is on): your queue, your watchlist, auto-draft ---------- */
 const AUTO_OPTS = [["off", "Off", "You make every pick."], ["queue", "From my queue", "When you're up, the first player still on your queue is taken. Queue empty: it waits for you."], ["full", "Full auto", "Your queue first; queue empty, the best available player who fits."]];
@@ -1226,7 +1258,7 @@ function renderActivity(){
 }
 
 /* ---------- scoring methods to compare (standings only; the league itself scores Balanced) ---------- */
-const METHODS = [["bal", "League scoring", "Each sport weighted so an average team scores about the same in all four."],
+const METHODS = [["bal", "League scoring", "Each sport weighted so it decides about a quarter of the title."],
   ["raw", "Own scoring", "Every sport at its own values, no weights."],
   ["equal", "Equal share", "Each sport scaled so it is exactly 25% of all points scored in the league."],
   ["rank", "Sport ranks", "In each sport, 1st place gets one point per team down to 1 for last; most points wins."],
@@ -1245,7 +1277,7 @@ function standBy(t, method, w){
   else if (method === "wrank"){ by = [...Array(T).keys()].map(() => [0, 0, 0, 0]);
     for (const wk of (w ? [w] : Object.keys(t.weeks).map(Number))) SPORTS.forEach((sp, si) => { const v = [...Array(T).keys()].map(tm => (t.weeks[wk] || [])[tm] ? t.weeks[wk][tm][si] : 0); if (v.some(x => x)) rankPts(v).forEach((x, tm) => by[tm][si] += x); }); }
   else by = [...Array(T).keys()].map(tm => raw(tm).slice());
-  const total = by.map((r, tm) => r.reduce((a, b) => a + b, 0) + (method === "bal" && !w ? t.weekly[tm] + t.all4[tm] + t.podium[tm] : 0));
+  const total = by.map((r, tm) => r.reduce((a, b) => a + b, 0) + (method === "bal" && !w ? t.weekly[tm] + t.all4[tm] + t.podium[tm] + t.coach[tm] : 0));
   const sums = SPORTS.map((sp, si) => by.reduce((a, r) => a + r[si], 0)), all = sums.reduce((a, b) => a + b, 0);
   return { by, total, rank: [...Array(T).keys()].sort((a, b) => total[b] - total[a]), share: sums.map(x => all ? x / all : 0), pts: !["rank", "wrank"].includes(method) };
 }
@@ -1256,7 +1288,7 @@ const shareRow = (S, cols) => `<tr class="share"><td></td><td>Share of points</t
 let lgView = null;
 function renderLeague(){
   const T = L.settings.teams, t = scoreTotals();
-  const views = (t ? [["week", "This week"], ["overall", "Overall"], ["sport", "By sport"], ["weeks", "By week"]] : [["teams", "Teams"]]).concat(L.done ? [["draft", "Draft"]] : [], [["rules", "Rules"]]);
+  const views = (t ? [["week", "This week"], ["overall", "Overall"], ["sport", "By sport"], ["weeks", "By week"]] : [["teams", "Teams"]]).concat([["rules", "Rules"]]);
   if (!lgView || !views.some(v => v[0] === lgView)) lgView = views[0][0];
   const goTeam = tm => `<a href="javascript:void 0" data-team="${tm}">${tname(tm)}</a>`;
   let body = "";
@@ -1271,7 +1303,7 @@ function renderLeague(){
     body = methodBar() + `<div class="panel"><div class="wkhead"><b>Standings</b><span>through week ${t.last || (isReplay() ? L.replay.now : 0)}</span>${replayTag()}</div>
       <div class="tw"><table><thead><tr><th class="n">#</th><th>Team</th>${SPORTS.map(s => `<th class="n">${lgTag(s)}</th>`).join("")}${bal ? `<th class="n">Bonus</th>` : ""}<th class="n">Total</th><th class="n">Back</th></tr></thead><tbody>` +
       S.rank.map((tm, i) => `<tr class="${tm === L.me ? "me" : ""}"><td class="n">${i + 1}</td><td>${goTeam(tm)}</td>${SPORTS.map((sp, si) => `<td class="n">${fmt(S.by[tm][si])}${bal && t.medals[tm][sp] ? ` <span class="medal m${t.medals[tm][sp]}">${ord(t.medals[tm][sp])}</span>` : ""}</td>`).join("")}
-        ${bal ? `<td class="n pos">${f1(t.weekly[tm] + t.all4[tm] + t.podium[tm])}</td>` : ""}<td class="n big">${fmt(S.total[tm])}</td><td class="n pos">${i ? "−" + fmt(S.total[S.rank[0]] - S.total[tm]) : ""}</td></tr>`).join("") + (S.pts ? shareRow(S, bal ? 3 : 2) : "") + `</tbody></table></div></div>`;
+        ${bal ? `<td class="n pos">${f1(t.weekly[tm] + t.all4[tm] + t.podium[tm] + t.coach[tm])}</td>` : ""}<td class="n big">${fmt(S.total[tm])}</td><td class="n pos">${i ? "−" + fmt(S.total[S.rank[0]] - S.total[tm]) : ""}</td></tr>`).join("") + (S.pts ? shareRow(S, bal ? 3 : 2) : "") + `</tbody></table></div></div>`;
   } else if (lgView === "sport"){
     const S = standBy(t, lgMethod, null), fmt = v => S.pts ? f0(v) : (Math.round(v * 10) / 10);
     body = methodBar() + `<div class="sportst">${SPORTS.map((sp, si) => { const order = [...Array(T).keys()].sort((a, b) => S.by[b][si] - S.by[a][si]);
@@ -1280,14 +1312,11 @@ function renderLeague(){
     body = weeksPanel(t);
   } else if (lgView === "teams"){
     body = `<div class="panel"><div class="tw"><table><tbody>${[...Array(T).keys()].map(tm => `<tr class="${tm === L.me ? "me" : ""}"><td>${goTeam(tm)}</td><td class="pos">${esc(ownerOf(tm))}</td><td class="n pos">${roster(tm).length} players</td></tr>`).join("")}</tbody></table></div></div>`;
-  } else if (lgView === "draft"){
-    body = recapHtml() + `<div class="panel"><h3>Draft board</h3><div id="dv"></div></div>`;
   } else body = rulesHtml();
   $("tab").innerHTML = `<div class="seg lgseg">${views.map(([k, l]) => `<button data-lv="${k}" aria-pressed="${k === lgView}">${l}</button>`).join("")}</div>` + body;
   document.querySelectorAll("[data-lv]").forEach(b => b.onclick = () => { lgView = b.dataset.lv; renderLeague(); });
   document.querySelectorAll("[data-mt]").forEach(b => b.onclick = () => { lgMethod = b.dataset.mt; renderLeague(); });
   document.querySelectorAll("[data-team]").forEach(a => a.onclick = () => { teamSel = +a.dataset.team; tSport = ""; location.hash = `#/league/${encodeURIComponent(L.id)}/team`; });
-  if (lgView === "draft") renderGrid();
   if (lgView === "weeks"){
     document.querySelectorAll("[data-wk]").forEach(b => b.onclick = () => { weekSel = +b.dataset.wk; document.querySelectorAll("[data-wk]").forEach(x => x.setAttribute("aria-pressed", x === b)); renderWeek(t); });
     const on = document.querySelector(`[data-wk="${weekSel}"]`); if (on) on.parentElement.scrollLeft = on.offsetLeft - on.parentElement.clientWidth / 2;
@@ -1305,10 +1334,10 @@ function renderTeam(){
       <div class="tt-who">${own ? `<a href="#/league/${encodeURIComponent(L.id)}/account" title="Your account">${teamAv(t, "lg")}</a>` : teamAv(t, "lg")}<div><b>${esc(teamName(t))}</b>${ownerOf(t) ? `<span>${esc(ownerOf(t))}</span>` : ""}${replayTag()}</div></div></div>
       ${own && L.done && !L.mock ? `<div class="notes" id="notes">${notesHtml()}</div>` : ""}</div>
     ${L.done ? chips : ""}
-    ${tSport ? sportSection(t, tSport, tot) : (L.done && tot ? thisWeekHtml(t, tot) + teamWeeksHtml(t, tot) : "") + (own ? "" : pendingHtml(t)) + `<div class="teamgrid">${rosterCards(t)}</div>`}`;
+    ${tSport ? sportSection(t, tSport, tot) : (L.done && tot ? thisWeekHtml(t, tot) + teamWeeksHtml(t, tot) : "") + (own ? keepersHtml() : pendingHtml(t)) + `<div class="teamgrid">${rosterCards(t)}</div>`}`;
   $("tm").onchange = () => { teamSel = +$("tm").value; twOpen = null; renderTeam(); };
   document.querySelectorAll("[data-ts]").forEach(b => b.onclick = () => { tSport = b.dataset.ts; renderTeam(); });
-  wireNotes(); wireTeamWeeks(t);
+  wireNotes(); wireTeamWeeks(t); wireKeepers();
 }
 const nowWeek = tot => isReplay() ? L.replay.now : (tot ? Math.max(...Object.keys(tot.weeks).map(Number)) : 0);
 function thisWeekHtml(t, tot){
@@ -1600,7 +1629,7 @@ async function cardNews(p){
     (news.length ? `<h3 style="margin:12px 0 6px">Headlines</h3>` + news.map(n => `<a class="newsrow" href="${esc(((n.links || {}).web || {}).href || "#")}" target="_blank" rel="noopener"><b>${esc(n.headline)}</b><span class="pos">${esc(day(n.published || n.lastModified))}</span></a>`).join("") : `<p class="hint">No recent headlines.</p>`);
 }
 // My roster after every move already decided, and whether there's room to add without dropping.
-const rosterMax = t => L.st.picks.filter(x => x.slot === t && (x.kind || "player") === "player").length;
+const rosterMax = t => L.st.picks.filter(x => x.slot === t && ["player", "keeper"].includes(x.kind || "player")).length;
 const pendingClaimsAddOnly = () => ((L.mine && L.mine.claims) || []).filter(c => !c.drop).length;
 function rosterSpace(t){
   const now = L.rosters[t].filter(x => !x.includes(":coach:") && !L.pendingOut.some(h => h.id === x && h.slot === t)).length + L.pendingIn.filter(h => h.slot === t).length;
@@ -1682,9 +1711,10 @@ function leagueTxHtml(){
 const turnoverTxt = st => st.calendar === "A" ? "Dec 31" : "the NFL's opening day";
 function ltypeRules(st){
   const t = E.ltype(st), ord = { inverse: "inverse of the final standings", random: "random", same: "the same as this year", commish: "set by the commissioner" }[st.nextOrder] || "inverse of the final standings";
-  if (t === "redraft") return `<p>Redraft: the league ends with the league year. To run it back, the commissioner sets a new draft date.</p>`;
-  if (t === "keepers") return `<p>Keepers: each team keeps up to ${st.keepers || 3} players into next year and drafts the rest. The next draft has to finish by ${turnoverTxt(st)}; its order is ${ord}.${st.pickTrades ? " Next year's picks can be traded." : ""}</p>`;
-  return `<p>Dynasty: rosters carry over every year. ${st.rookies === "faab" ? `No rookie draft: at the turnover (${turnoverTxt(st)}) rookies join free agency and FAAB budgets reset.` : `Rookie draft each year, ${st.rookieRounds || 4} rounds, finished by ${turnoverTxt(st)}; its order is ${ord}. FAAB budgets reset at the turnover.${st.pickTrades ? " Rookie picks can be traded." : ""}`}</p>`;
+  const traded = " A traded pick is made by its new owner; a team with more picks than open spots gives up its own latest ones to the teams that traded picks away.";
+  if (t === "redraft") return `<p>Redraft: the league ends with the league year. To run it back, the commissioner starts next season: same teams and links, a full new draft.</p>`;
+  if (t === "keepers") return `<p>Keepers: each team picks up to ${keepLimit(st)} keepers on My team; when the commissioner starts next season they're on its roster and it drafts the rest. The next draft has to finish by ${turnoverTxt(st)}; its order is ${ord}.${st.pickTrades ? " Next year's picks can be traded." + traded : ""}</p>`;
+  return `<p>Dynasty: rosters carry over every year. ${st.rookies === "faab" ? `No rookie draft: at the turnover (${turnoverTxt(st)}) rookies join free agency and FAAB budgets reset.` : `Each team protects up to ${keepLimit(st)} players on My team (no choice: its best ones); the rest go back in the pool for a ${st.rookieRounds || 4}-round draft, finished by ${turnoverTxt(st)}; its order is ${ord}. FAAB budgets reset at the turnover.${st.pickTrades ? " Rookie picks can be traded." + traded : ""}`}</p>`;
 }
 function rulesHtml(){
   const st = L.settings, cal = st.calendar, B = E.bonusFor(st), cm = L.cm;
@@ -1692,12 +1722,12 @@ function rulesHtml(){
   const note = sp => { const f = E.fmtOf(st, sp); return f && E.FORMATS[sp][f].note ? ` <span class="pos">(${esc(E.FORMATS[sp][f].note)})</span>` : ""; };
   const coachTxt = !cm ? "" : cm === "after" ? " Coach bonus: after the main draft, a new random order snakes 4 rounds; each team takes one coach per sport." : " Coach bonus: fill a sport's 10-man lineup and you get a free pick of that sport's coach right away; whoever fills a lineup first picks first.";
   return `<div class="panel"><h2>How this league works</h2>
-    <p>One snake draft for all four sports: 10 starters per sport and a ${st.bench}-man bench shared across all four (${E.roundsFor(st)} rounds)${E.benchCapOf(st) ? `, at most ${E.benchCapOf(st)} bench players from any one sport` : ""}. You must fill every starting slot: once your picks left equal your open slots, you can only draft players who fill them. ${L.mock ? "" : txRules()}</p>
+    <p>One snake draft for all four sports: 10 starters per sport and a ${st.bench}-man bench shared across all four (${E.roundsFor(st)} rounds)${E.benchCapOf(st) ? `, at most ${E.benchCapOf(st)} bench players from any one sport` : ""}${E.benchMinOf(st) ? `${E.benchCapOf(st) ? " and" : ","} at least ${E.benchMinOf(st)} from each sport` : ""}. You must fill every starting slot: once your picks left equal your open slots, you can only draft players who fill them. ${L.mock ? "" : txRules()}</p>
     <p>${esc(E.CALENDARS[cal].label)}. NBA, NHL and MLB weeks run Monday to Sunday; NFL weeks run Tuesday to Monday. Scoring is weekly: each week, whoever on your roster scored the most fills that sport's starting slots, that week's score locks, and the next week starts fresh. Playoff games count for players whose club is still playing. A two-way player (Ohtani) scores his hitting and pitching together and can fill a P slot only in a week he pitched.</p>${ltypeRules(st)}
     <div class="tw"><table><tbody>${SPORTS.map(sp => `<tr><td>${lgTag(sp)}</td><td style="white-space:normal">${slots(sp)}${note(sp)}</td></tr>`).join("")}</tbody></table></div></div>
     <div class="scoregrid">${SPORTS.map(sp => `<div class="sc"><div class="head">${lgTag(sp)}</div>
       <table><tbody>${E.NATIVE[sp].filter(([l]) => E.hasK(st) || !/^(FG|Extra point|Missed FG)/.test(l)).map(([l, v]) => { const x = Math.round(v * E.multFor(sp, st) * 100) / 100; return `<tr><td>${l}</td><td class="n">${x > 0 ? "+" : ""}${x}</td></tr>`; }).join("")}</tbody></table></div>`).join("")}</div>
-    <div class="panel"><p>Every value above is in league points. Hockey keeps its usual values; football is multiplied by ${f1(E.multFor("NFL", st))}, basketball by ${(Math.round(E.multFor("NBA", st) * 100) / 100)} and baseball by ${(Math.round(E.multFor("MLB", st) * 100) / 100)}, so an average team scores about the same in all four sports.</p>
+    <div class="panel"><p>Every value above is in league points. Hockey keeps its usual values; football is multiplied by ${f1(E.multFor("NFL", st))}, basketball by ${(Math.round(E.multFor("NBA", st) * 100) / 100)} and baseball by ${(Math.round(E.multFor("MLB", st) * 100) / 100)}${st.balance === "points" ? ", so an average team scores about the same in all four sports" : ", so each sport decides about a quarter of the title and the best players in each sport are worth about the same"}.</p>
     <h3>Bonuses</h3><p>Podium in each sport when its season ends: +${B.podium.join(" / +")}. Weekly high score: +${B.weeklyPerSport} per sport playing that week.${E.allFourWeeks(st).length ? ` Scoring in all four sports in week ${E.allFourWeeks(st).join(" or ")}: +${B.allFour}.` : ""}${coachTxt}${cm ? ` Coaches pay +${B.coach.playoffs} for the playoffs, +${B.coach.final} for the final, +${B.coach.title} for the title, ${B.coach.miss} for missing the playoffs and ${B.coach.bottom3} for a bottom-3 finish.` : ""}</p></div>`;
 }
 /* ---------- your account: picture, team name, your name, team code ---------- */
@@ -1753,6 +1783,7 @@ async function renderSettings(){
     <h3 style="margin-top:18px">Draft order</h3>
     ${L.n ? `<p class="hint">Locked: the draft has started.</p>` : `
       <div id="ord-list"></div><div class="row" style="margin-top:8px"><button class="act" id="ord-rand">Randomize</button><button class="act primary" id="ord-save">Save draft order</button></div>`}
+    ${L.done && !L.settings.next ? `<h3 style="margin-top:22px">Next season</h3><div id="cm-next"><p class="hint">Loading…</p></div>` : ""}
     <h3 style="margin-top:22px" class="bd">Danger zone</h3>
     <div class="row"><button class="act" id="cm-delete" style="border-color:var(--bad);color:var(--bad)">Delete this league</button></div>`;
   document.querySelectorAll("[data-useteam]").forEach(b => b.onclick = async () => {
@@ -1769,6 +1800,7 @@ async function renderSettings(){
     if (prompt(`Delete "${lg.name}" for everyone? Type DELETE to confirm.`) !== "DELETE") return;
     try { await rpc("commish_delete_league", { p_code: L.cc }); ls.set(KEY, codes().filter(c => c.league_id !== L.id)); L = null; toast("League deleted."); location.hash = "#/"; } catch(e){ toast(e.message); }
   };
+  if ($("cm-next")) drawNextSeason();
   if (!$("ord-list")) return;
   let order = (L.settings.order || [...Array(L.settings.teams).keys()]).slice();
   const drawOrder = () => {
@@ -1786,6 +1818,79 @@ async function renderSettings(){
   };
 }
 
+
+/* ---------- next season: keepers, rookie draft, run it back ---------- */
+// How many players each team carries into next season.
+function keepLimit(st){
+  const t = E.ltype(st), M = E.mainRounds(st);
+  return t === "keepers" ? (st.keepers || 3) : t === "dynasty" ? (st.rookies === "faab" ? M : Math.max(0, M - (st.rookieRounds || 4))) : 0;
+}
+const keepable = t => roster(t).filter(p => !p.coach && !p.missing);
+// a team's keepers: what it chose (still on its roster), else dynasty keeps its best by value, keepers leagues keep nobody
+function keepersOf(t, chosen){
+  const lim = keepLimit(L.settings), ids = new Set(keepable(t).map(p => p.id));
+  const mine = (chosen || []).filter(id => ids.has(id)).slice(0, lim);
+  if (mine.length || chosen === undefined || E.ltype(L.settings) !== "dynasty") return mine;
+  return keepable(t).sort((a, b) => L.val.vor(b) - L.val.vor(a)).slice(0, lim).map(p => p.id);
+}
+function keepersHtml(){
+  if (L.mock || !L.done || !L.mine || L.settings.next || E.ltype(L.settings) === "redraft") return "";
+  const lim = keepLimit(L.settings), sel = new Set(L.mine.keep || []), ps = keepable(L.me).sort((a, b) => L.val.vor(b) - L.val.vor(a));
+  if (lim >= ps.length && E.ltype(L.settings) === "dynasty") return "";
+  return `<div class="panel" id="keep"><div class="wkhead"><b>Keepers for next season</b><span id="keep-n">${sel.size} of ${lim}</span></div>
+    <div class="keepl">${ps.map(p => `<label class="chk"><input type="checkbox" data-keep="${esc(p.id)}"${sel.has(p.id) ? " checked" : ""}><span>${esc(p.name)} <small class="pos">${p.sport} ${esc(p.pos.join("/"))}</small></span></label>`).join("")}</div>
+    <div class="row" style="margin-top:10px"><button class="act primary" id="keep-save">Save keepers</button></div></div>`;
+}
+function wireKeepers(){
+  if (!$("keep")) return;
+  const lim = keepLimit(L.settings), boxes = [...document.querySelectorAll("[data-keep]")];
+  const sync = () => { const n = boxes.filter(b => b.checked).length; $("keep-n").textContent = `${n} of ${lim}`; boxes.forEach(b => b.disabled = !b.checked && n >= lim); };
+  boxes.forEach(b => b.onchange = () => { lastEdit = Date.now(); sync(); }); sync();
+  $("keep-save").onclick = async () => { lastEdit = 0;
+    try { L.mine = await call("set_keepers", { p_code: L.code, p_ids: boxes.filter(b => b.checked).map(b => b.dataset.keep) }); toast("Keepers saved."); } catch(e){ toast(e.message); } };
+}
+async function drawNextSeason(){
+  const st = L.settings, lt = E.ltype(st), lim = keepLimit(st);
+  let kept = []; if (lt !== "redraft"){ try { kept = await rpc("league_keepers", { p_league: L.id }); } catch(e){} }
+  if (!$("cm-next")) return;
+  const chosen = t => (kept.find(x => x.slot === t) || {}).keep, nextYr = st.nextSeason || "";
+  const what = lt === "redraft" ? "Run it back: same teams and links, empty rosters, a full new draft."
+    : lt === "keepers" ? `Each team keeps up to ${lim} players and drafts the rest.`
+    : st.rookies === "faab" ? "Rosters carry over; rookies join free agency and FAAB budgets reset." : `Each team protects up to ${lim} players; the rest go back in the pool for a ${st.rookieRounds || 4}-round draft.`;
+  const tot = scoreTotals(), defOrd = st.nextOrder && st.nextOrder !== "commish" ? st.nextOrder : (lt === "redraft" ? "same" : "inverse");
+  $("cm-next").innerHTML = `<p>${what} Everyone's link opens the new season; this one stays viewable.</p>
+    ${lt === "redraft" ? "" : `<div class="tw"><table><tbody>${[...Array(st.teams).keys()].map(t => { const k = keepersOf(t, chosen(t)), c = chosen(t);
+      return `<tr><td>${esc(teamName(t))}</td><td class="n">${k.length} / ${lim}</td><td class="pos">${c && c.length ? "chosen" : lt === "dynasty" ? "not chosen: keeps its best" : "not chosen: keeps none"}</td></tr>`; }).join("")}</tbody></table></div>`}
+    <div class="settings" style="margin-top:10px">
+      <label class="fld">Draft order <select id="nx-ord">${[["inverse", "Inverse of final standings"], ["random", "Random"], ["same", "Same as this year"]].map(([v, l]) => `<option value="${v}"${v === defOrd ? " selected" : ""}${v === "inverse" && !tot ? " disabled" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="fld">Draft opens <input type="datetime-local" id="nx-start" value="${localInput(new Date(Date.now() + 7 * 864e5))}"></label></div>
+    <div class="row" style="margin-top:10px"><button class="act primary" id="nx-go">Start ${esc(nextYr || "next")} season</button><span class="err" id="nx-err"></span></div>`;
+  let armed = false;
+  $("nx-go").onclick = async () => {
+    if (!armed){ armed = true; $("nx-go").textContent = "Tap again to confirm"; return; }
+    $("nx-go").disabled = true;
+    try {
+      const T = st.teams, keep = {}, keptN = [];
+      for (let t = 0; t < T; t++){ keep[t] = lt === "redraft" ? [] : keepersOf(t, chosen(t) || (lt === "dynasty" ? undefined : [])); keptN[t] = keep[t].length; }
+      const how = $("nx-ord").value, identity = [...Array(T).keys()];
+      let order = how === "same" ? (st.order || identity).slice() : how === "inverse" && tot ? tot.rank.slice().reverse() : identity.slice();
+      if (how === "random") for (let i = T - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+      const ns = Object.assign({}, st); for (const k of ["next", "prev", "order", "kept", "pickOwners", "mainPicks", "keepLimit"]) delete ns[k];
+      Object.assign(ns, { seed: Math.floor(Math.random() * 1e9), order, keepLimit: lt === "redraft" ? 0 : lim });
+      if (st.nextSeason){ ns.season = st.nextSeason; ns.nextSeason = String(+st.nextSeason + 1); }
+      if (keptN.some(n => n)) ns.kept = keptN;
+      const po = {}; for (const x of L.st.pickowners || []){ const f = x.pick.split(":"); if (f[1] === st.nextSeason && +f[3] !== x.slot) po[f[2] + ":" + f[3]] = x.slot; }
+      if (Object.keys(po).length){ ns.pickOwners = po; ns.kept = ns.kept || keptN; }
+      const full = E.draftPlan(ns, ns.seed); ns.mainPicks = full.filter(x => x.phase === "main").length;
+      const owed = [];
+      if (E.coachMode(ns) === "earned") for (let t = 0; t < T; t++){ const S = E.rosterState(keep[t].map(id => L.byId.get(id)).filter(Boolean), ns);
+        SPORTS.forEach((sp, i) => { const m = S.m[sp]; if (m.size === m.slots.length) owed.push({ slot: t, sport: sp, n: -1000 + t * 4 + i, at: new Date().toISOString() }); }); }
+      const r = await rpc("commish_next_season", { p_code: L.cc, p_settings: ns, p_plan: full.map(x => x.t), p_start: new Date($("nx-start").value).toISOString(), p_keep: keep, p_owed: owed });
+      for (const c of codes()) if (c.league_id === L.id) saveCode(Object.assign({}, c, { league_id: r.league_id }));
+      toast("Next season started."); location.hash = `#/league/${encodeURIComponent(r.league_id)}/settings`;
+    } catch(e){ $("nx-err").textContent = e.message; $("nx-go").disabled = false; }
+  };
+}
 
 /* ---------- league chat (polled on its own, so typing never gets wiped) ---------- */
 let chat = { lid: null, msgs: [], last: 0, timer: null, draft: "", likes: {}, likeSig: "", media: {}, loading: {}, file: null };

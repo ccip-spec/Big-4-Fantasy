@@ -52,7 +52,7 @@ const SHOTS = process.env.SHOTS || "";
   for (let i = 0; i < 40 && +sql(`select count(*) from picks where league_id='${lid}'`) < total; i++) await run((await rpc("job_leagues")).filter(l => l.id === lid));
   await m.goto(BASE + `#/league/${lid}/league`); await m.reload(); await m.waitForSelector(".lgseg");
   const mt = await m.$$eval("nav.tabs [data-tab]", bs => bs.map(b => b.dataset.tab));
-  ck("after the draft: no Draft board/Queue tabs", !mt.includes("draft") && !mt.includes("queue") && mt.includes("activity"), mt);
+  ck("after the draft: Draft tab (board + picks), no Queue tab", mt.includes("draft") && !mt.includes("queue") && mt.includes("activity"), mt);
   await m.waitForSelector(".testtag", { timeout: 10000 }).catch(() => {});
   const wk = await m.textContent("#tab");
   ck("League opens on This week of the test year", /Week \d+/.test(wk) && /Test year/.test(wk) && (await m.$$("#tab tbody tr")).length === 3, wk.slice(0, 200));

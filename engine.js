@@ -603,11 +603,16 @@ function rosterState(mine, settings){
     slots.forEach((x, i) => { if (m[sp].owner[i] < 0){ const key = x.elig.slice().sort().join("|"); need[sp].set(key, (need[sp].get(key) || 0) + 1); } });
     open += slots.length - m[sp].size;
   }
-  return { need, count, n, k, open, required: open, m };
+  // bench minimum per sport (settings.benchMin): those bench spots must be filled too
+  const bm = benchMinOf(settings), short = {}; let req = open;
+  if (bm) for (const sp of SPORTS){ short[sp] = Math.max(0, bm - ((n[sp] || 0) - m[sp].size)); req += short[sp]; }
+  return { need, count, n, k, open, required: req, short, m };
 }
 /* Bench limit per sport (settings.benchCap, 0 = none): stops a bench of nothing but one sport. */
 const benchOf = (sp, st) => (st.n[sp] || 0) - (st.m && st.m[sp] ? st.m[sp].size : 0);
 const benchCapOf = settings => settings && settings.benchCap ? Math.max(+settings.benchCap, Math.ceil((settings.bench || BENCH_DEFAULT) / 4)) : 0;
+// Bench minimum per sport (settings.benchMin, 0 = none): every team carries at least this many bench players in each sport.
+const benchMinOf = settings => settings && settings.benchMin ? Math.min(+settings.benchMin, Math.floor((settings.bench || BENCH_DEFAULT) / 4)) : 0;
 const benchFull = (sp, st, settings) => { const c = benchCapOf(settings); return c > 0 && benchOf(sp, st) >= c; };
 // Does p fill an open STARTING slot? (would adding him grow the matching)
 function startsFor(p, st){
@@ -626,13 +631,13 @@ function openSlots(st, settings){
   for (const sp of SPORTS){ const M = st.m && st.m[sp]; if (!M) continue; M.slots.forEach((x, i) => { if (M.owner[i] < 0) out.push({ sport: sp, slot: x.name, elig: x.elig }); }); }
   return out;
 }
-function fillsRequired(p, st, settings){ return startsFor(p, st); }
+function fillsRequired(p, st, settings){ return startsFor(p, st) || !!(st.short && st.short[p.sport] > 0); }
 // Main draft: no kickers, no coaches, and the team must still be able to fill every slot.
 function canTake(p, st, settings, picksLeft){
   if (p.coach || (isK(p) && (kRounds(settings) || !hasK(settings)))) return false;
   const starts = startsFor(p, st);
   if (!starts && benchFull(p.sport, st, settings)) return false;
-  return st.required - (starts ? 1 : 0) <= picksLeft - 1;
+  return st.required - (fillsRequired(p, st, settings) ? 1 : 0) <= picksLeft - 1;
 }
 /* A bench player only scores in weeks a starter doesn't, so he is worth a fraction of
    his VOR. Football (byes, injuries) and hockey (goalie starts, 3 UTL) use a bench far
@@ -682,9 +687,29 @@ const roundsFor = settings => mainRounds(settings) + (kRounds(settings) ? 2 : 0)
    a random order for the first kicker, reversed for the backup. Coach rounds: one per
    sport, each in its own random order, once through. */
 function shuffleTeams(T, rnd){ const a = [...Array(T).keys()]; for (let i = T - 1; i > 0; i--){ const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+/* Next-season drafts (settings.kept / settings.pickOwners): each team drafts only what its keepers
+   leave open (mainRounds - kept[t]), snaking until everyone is full. A traded pick ("r:t" -> slot:
+   team t's r-th pick) is made by its new owner; a team that ends up with more picks than open spots
+   gives up its own latest ones, which go to the teams that traded picks away, so every roster still
+   fills exactly. */
+function keeperMain(settings, M){
+  const T = settings.teams, kept = settings.kept || [], ord = Array.isArray(settings.order) && settings.order.length === T ? settings.order : [...Array(T).keys()];
+  const need = t => Math.max(0, M - (+kept[t] || 0)), total = [...Array(T).keys()].reduce((a, t) => a + need(t), 0), got = new Array(T).fill(0), main = [];
+  for (let r = 0; main.length < total; r++) for (const pos of (r % 2 === 0 ? [...Array(T).keys()] : [...Array(T).keys()].reverse())){
+    const t = ord[pos]; if (got[t] < need(t)) main.push({ t, phase: "main", round: r, orig: t, k: got[t]++ }); }
+  const po = settings.pickOwners || {};
+  for (const x of main){ const o = po[(x.k + 1) + ":" + x.orig]; if (o !== undefined && +o >= 0 && +o < T) x.t = +o; }
+  const cnt = new Array(T).fill(0); main.forEach(x => cnt[x.t]++);
+  const spare = [];
+  for (let t = 0; t < T; t++) for (let i = main.length - 1; i >= 0 && cnt[t] > need(t); i--) if (main[i].t === t && main[i].orig === t){ spare.push(i); cnt[t]--; }
+  spare.sort((a, b) => a - b);
+  for (let t = 0; t < T; t++) while (cnt[t] < need(t) && spare.length){ main[spare.shift()].t = t; cnt[t]++; }
+  return main.map(({ t, round }) => ({ t, phase: "main", round, fixed: true }));
+}
 function draftPlan(settings, seed){
-  const T = settings.teams, plan = [], M = mainRounds(settings); let round = 0;
-  for (let r = 0; r < M; r++, round++) for (const t of (r % 2 === 0 ? [...Array(T).keys()] : [...Array(T).keys()].reverse())) plan.push({ t, phase: "main", round });
+  const T = settings.teams, M = mainRounds(settings), keep = settings.kept || settings.pickOwners;
+  const plan = keep ? keeperMain(settings, M) : []; let round = keep ? (plan.length ? plan[plan.length - 1].round + 1 : 0) : 0;
+  if (!keep) for (let r = 0; r < M; r++, round++) for (const t of (r % 2 === 0 ? [...Array(T).keys()] : [...Array(T).keys()].reverse())) plan.push({ t, phase: "main", round });
   if (kRounds(settings)){
     const o = shuffleTeams(T, mulberry32(hash3(seed, 911, 1)));
     o.forEach(t => plan.push({ t, phase: "K", round })); round++;
@@ -702,7 +727,8 @@ function draftPlan(settings, seed){
   }
   // commissioner's draft order: settings.order[i] = the team that picks i-th in round 1
   const ord = settings.order;
-  if (Array.isArray(ord) && ord.length === T) for (const x of plan) x.t = ord[x.t];
+  if (Array.isArray(ord) && ord.length === T) for (const x of plan) if (!x.fixed) x.t = ord[x.t];
+  for (const x of plan) delete x.fixed;
   return plan;
 }
 /* Coaches: one per club, scoring from the club's finish (BONUS.coach). */
@@ -802,10 +828,17 @@ function divisorFor(sport, settings){
    measured by replaying the last 12 months of real weekly box scores on simulated 4-, 8- and 12-team
    drafts (scripts/calibrate.js). Hockey keeps its own values (x1); the others are scaled to match it.
    ptScale = what one standard football point is worth in league points (bonuses scale with it). */
-const EQUAL = {"A": {"NFL": {"k": 2026, "flex": 2024, "_": 2003, "_kc": 2025}, "NBA": {"g3": 27450, "g4": 26897, "_": 27105, "_kc": 27738}, "NHL": {"f6": 8919, "f5": 8603, "flex": 9079, "_": 8956, "_kc": 9005}, "MLB": {"pos": 12495, "inf": 12126, "_": 11285, "_kc": 10996}}, "C": {"NFL": {"k": 2209, "flex": 2247, "_": 2222, "_kc": 2237}, "NBA": {"g3": 30514, "g4": 29599, "_": 30038, "_kc": 29928}, "NHL": {"f6": 9481, "f5": 9251, "flex": 9645, "_": 9579, "_kc": 9513}, "MLB": {"pos": 10740, "inf": 10361, "_": 9591, "_kc": 9437}}, "B": {"NFL": {"k": 2234, "flex": 2225, "_": 2195, "_kc": 2280}, "NBA": {"g3": 29875, "g4": 29550, "_": 29871, "_kc": 30028}, "NHL": {"f6": 9436, "f5": 9099, "flex": 9621, "_": 9464, "_kc": 9409}, "MLB": {"pos": 12495, "inf": 12218, "_": 11391, "_kc": 10936}}};
+const EQUAL = {"A":{"NFL":{"k":2256,"flex":2262,"_":2245,"_kc":2277},"NBA":{"g3":27465,"g4":26686,"_":27349,"_kc":27602},"NHL":{"f6":8947,"f5":8603,"flex":9112,"_":8982,"_kc":8889},"MLB":{"pos":12490,"inf":12275,"_":11310,"_kc":11020}},"C":{"NFL":{"k":2533,"flex":2555,"_":2521,"_kc":2535},"NBA":{"g3":30123,"g4":29491,"_":30100,"_kc":30380},"NHL":{"f6":9519,"f5":9239,"flex":9654,"_":9517,"_kc":9552},"MLB":{"pos":10754,"inf":10459,"_":9691,"_kc":9349}},"B":{"NFL":{"k":2513,"flex":2564,"_":2557,"_kc":2535},"NBA":{"g3":30328,"g4":29493,"_":29927,"_kc":29928},"NHL":{"f6":9466,"f5":9018,"flex":9530,"_":9422,"_kc":9597},"MLB":{"pos":12566,"inf":12308,"_":11311,"_kc":11017}}};
 const eqKey = (sp, s) => { const f = fmtOf(s, sp); if (f) return f; if (sp === "NFL") return s && s.kickers ? "_kc" : "_"; if (sp === "MLB") return s && s.catcherSlot ? "_kc" : "_"; return "_"; };
-function multFor(sport, settings){ const s = settings || {}, T = EQUAL[s.calendar] || EQUAL.C; return T.NHL[eqKey("NHL", s)] / T[sport][eqKey(sport, s)]; }
-const ptScale = settings => multFor("NFL", settings);
+/* Impact weights: equal point totals still let football and basketball decide most titles and put
+   football stars far above everyone (an elite RB beat replacement by ~1.6x what a baseball star did).
+   These tilt each sport so every sport decides about a quarter of the title AND the top players line
+   up across sports (fit on last year's real weeks, simulated 10-team drafts; scripts/calibrate.js).
+   Cost: baseball ends up with the most total points. settings.balance === "points" turns them off. */
+const IMPACT = { NFL: 0.71, NBA: 0.78, NHL: 1, MLB: 1.55 };
+function equalMult(sport, settings){ const s = settings || {}, T = EQUAL[s.calendar] || EQUAL.C; return T.NHL[eqKey("NHL", s)] / T[sport][eqKey(sport, s)]; }
+function multFor(sport, settings){ return equalMult(sport, settings) * (settings && settings.balance === "points" ? 1 : IMPACT[sport]); }
+const ptScale = settings => equalMult("NFL", settings);
 const bonusFor = settings => { const k = ptScale(settings), r = x => Math.round(x * k);
   return { podium: BONUS.podium.map(r), weeklyPerSport: Math.round(BONUS.weeklyPerSport * k * 10) / 10, allFour: r(BONUS.allFour),
            coach: Object.fromEntries(Object.entries(BONUS.coach).map(([a, x]) => [a, r(x)])) }; };
@@ -815,7 +848,7 @@ function equalize(raw, sport, settings){ return raw * multFor(sport, settings); 
    can supply are listed -- anything not scored is not shown as if it were. */
 const NATIVE = {
   NFL: [["Passing yard",0.04],["Passing TD",4],["Interception",-1],
-        ["Rushing / receiving yard",0.1],["Rushing / receiving TD",6],["Reception",0.5],
+        ["Rushing / receiving yard",0.1],["Rushing / receiving TD",6],["Reception",1],
         ["2-point conversion",2],["FG 0-39 yds",3],["FG 40-49 yds",4],["FG 50+ yds",5],
         ["Extra point",1],["Missed FG or XP",-1],["Fumble lost",-2]],
   NBA: [["Point",1],["3-pointer made (bonus)",0.5],["Rebound",1.25],["Assist",1.5],
@@ -931,14 +964,14 @@ function balanceCheck(pool, settings, n){
    lexical environment and is NOT a property of window, so another script reading
    `window.SPORTS` would get undefined. Hang one namespace object instead. */
 const QuadEngine = {
-  LTYPES, ltype, ageMult, benchOf, benchFull, benchCapOf, SPORTS, SLOTS, MLB_WITH_C, NFL_WITH_K, FORMATS, FMT_DEFAULT, fmtOf, hasK, kRounds, coachMode, openSlots, matchSlots, STARTERS, BENCH_OPTIONS, BENCH_DEFAULT, required, isK, CALENDARS, SCALE, DIVISOR, divisorFor,
+  LTYPES, ltype, ageMult, benchOf, benchFull, benchCapOf, benchMinOf, SPORTS, SLOTS, MLB_WITH_C, NFL_WITH_K, FORMATS, FMT_DEFAULT, fmtOf, hasK, kRounds, coachMode, openSlots, matchSlots, STARTERS, BENCH_OPTIONS, BENCH_DEFAULT, required, isK, CALENDARS, SCALE, DIVISOR, divisorFor,
   mulberry32, hash3, strHash, gauss, weeklyScore, slotTable, expandSlots,
   hungarian, fillWeek, lineupFrom, weekRange, isLive, annualRaw, needMap,
   consume, equalize, weeklyValue, scaleFor,
   PLAYOFF_N, prepareLeague, bracketOrder, rankP, mainRounds, draftPlan, coachesFrom, coachResult, coachEV, chooseSpecial, coachPayWeek,
   replacementLevels, vorOf, depthCap, choosePick, botScorer, draftLeague, scoringLive,
   effWeeks, expGames, gamesFor, loadCalendars, weekOfDate, outWeeks, AVG_GPW, makeValuer, rosterState, startsFor, fillsRequired, canTake, fitValue, roundsFor, completesLineup, BENCH_FACTOR,
-  gamePoints, multFor, ptScale, bonusFor, NATIVE, POST, postInfo, aliveTeams, teamOf, parseSnapshot, TEAMS_IN, NOT_SCORED, scoringTable, BONUS, allFourWeeks, balanceCheck, balanceLeague,
+  gamePoints, multFor, equalMult, IMPACT, EQUAL, ptScale, bonusFor, NATIVE, POST, postInfo, aliveTeams, teamOf, parseSnapshot, TEAMS_IN, NOT_SCORED, scoringTable, BONUS, allFourWeeks, balanceCheck, balanceLeague,
 };
 if (typeof window !== "undefined") window.QuadEngine = QuadEngine;
 if (typeof module !== "undefined") module.exports = QuadEngine;

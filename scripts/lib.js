@@ -28,13 +28,13 @@ function leagueModel(lg){
   for (const sp of E.SPORTS) for (const p of pool[sp]) byId.set(p.id, p); for (const c of coaches) byId.set(c.id, c);
   const all = E.SPORTS.flatMap(sp => pool[sp]).filter(p => E.hasK(settings) || !E.isK(p)), val = E.makeValuer(pool, settings);
   if (!settings.fmt && settings.coaches && !settings.coachMode) settings.coachEarned = true;     // shared leagues before formats: earned coach picks
-  const m = { settings, pool, byId, all, coaches, val, sorted: all.slice().sort((a,b) => val.vor(b) - val.vor(a)), plan: E.draftPlan(settings, settings.seed),
+  const m = { settings, pool, byId, all, coaches, clubs: SNAP.clubs || {}, val, sorted: all.slice().sort((a,b) => val.vor(b) - val.vor(a)), plan: E.draftPlan(settings, settings.seed),
     bound: { vor: val.vor, slack: 4 * 0.01 * Math.max(...all.map(p => val.proj(p))) }, scorer: E.botScorer(val, settings, settings.seed, 0, 0) };
   models.set(key, m); return m;
 }
 // Who is on the clock (mirrors ql_clock). "earned" coach picks are free picks outside the order;
 // "after" coach picks are rounds of the order, so every pick counts.
-const snakeCount = lg => E.coachMode(lg.settings) === "after" ? lg.picks.length : lg.picks.filter(p => (p.kind || "player") === "player").length;
+const snakeCount = lg => lg.picks.filter(p => (p.kind || "player") === "player" || (E.coachMode(lg.settings) === "after" && p.kind !== "keeper")).length;
 function clockOf(lg, M){ const np = snakeCount(lg); return np < M.plan.length ? M.plan[np] : null; }
 // Draft fully over: every snake pick made and every earned coach pick taken (mirrors ql_done).
 const draftDone = (lg, M) => !clockOf(lg, M) && !(lg.owed || []).length;

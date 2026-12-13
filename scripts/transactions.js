@@ -31,7 +31,7 @@ async function run(leagues, now = Date.now()){
     // a team's roster once every decided move has happened (arrivals in, departures out)
     const rosterIds = slot => hold.filter(h => h.slot === slot && h.until === null).map(h => h.id);
     const order = standingsWorstFirst(lg), pri = slot => order.indexOf(slot);
-    const maxRoster = slot => lg.picks.filter(p => p.slot === slot && (p.kind || "player") === "player").length;   // roster size = what the team drafted
+    const maxRoster = slot => lg.picks.filter(p => p.slot === slot && ["player", "keeper"].includes(p.kind || "player")).length;   // roster size = what the team drafted
     // ---- waivers ----
     const due = lg.claims.filter(c => now >= W.nextBoundary(sportOf(c.add), +new Date(c.at)));
     if (due.length && (tx.mode === "waivers" || tx.mode === "both")){

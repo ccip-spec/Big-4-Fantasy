@@ -537,9 +537,9 @@ declare lid uuid := ql_commish(p_code); last picks; earn picks;
 begin
   if lid is null then raise exception 'Not the commissioner code.'; end if;
   perform 1 from leagues where id = lid for update;
-  select * into last from picks where league_id = lid order by n desc limit 1;
+  select * into last from picks where league_id = lid and kind <> 'keeper' order by n desc limit 1;
   if not found then raise exception 'No picks to undo.'; end if;
-  if exists (select 1 from holdings where league_id = lid and how <> 'draft') then raise exception 'Moves have been made since the draft; undo is closed.'; end if;
+  if exists (select 1 from holdings where league_id = lid and how not in ('draft', 'keep')) then raise exception 'Moves have been made since the draft; undo is closed.'; end if;
   delete from picks where league_id = lid and n = last.n;
   delete from holdings where league_id = lid and player_id = last.player_id and how = 'draft';
   if last.kind = 'coach' and (select settings->>'coachMode' from leagues where id = lid) = 'after' then
@@ -944,3 +944,81 @@ begin
 end $$;
 grant execute on function chat_like(text, bigint, int) to anon, authenticated;
 revoke all on function ql_pick_owner(uuid, text), ql_pick_ok(leagues, text), ql_room_after(uuid, int, int, int) from public, anon, authenticated;
+
+-- ---------- next season (keepers, rookie draft, run it back) ----------
+-- Keepers carried into a new season are picks of kind 'keeper' with negative n: they are on the roster
+-- from the start and never take a turn in the draft.
+alter table teams add column if not exists keep text[] not null default '{}';
+create or replace function ql_clock(lid uuid) returns json language plpgsql stable security definer set search_path = quad as $$
+declare lg leagues; np int;
+begin
+  select * into lg from leagues where id = lid;
+  -- "after" coach bonus: the coach rounds are part of the order, so every pick counts (keepers never do)
+  select count(*) into np from picks where league_id = lid and (kind = 'player' or (lg.settings->>'coachMode' = 'after' and kind <> 'keeper'));
+  if np >= array_length(lg.plan, 1) then return json_build_object('slot', null, 'np', np, 'done', true); end if;
+  return json_build_object('slot', lg.plan[np + 1], 'np', np, 'done', false);
+end $$;
+create or replace function ql_room_after(lid uuid, p_slot int, p_out int, p_in int) returns boolean language sql stable security definer set search_path = quad as $$
+  select p_in <= p_out or ql_roster_count(lid, p_slot) - p_out + p_in <= (select count(*) from picks where league_id = lid and slot = p_slot and coalesce(kind, 'player') in ('player', 'keeper'))
+$$;
+revoke all on function ql_room_after(uuid, int, int, int) from public, anon, authenticated;
+create or replace function my_team(p_code text) returns json language sql stable security definer set search_path = quad as $$
+  select json_build_object('league_id', t.league_id, 'slot', t.slot, 'name', t.name, 'auto', t.auto, 'queue', t.queue, 'watch', t.watch, 'faab', t.faab, 'keep', t.keep,
+    'claims', (select coalesce(json_agg(json_build_object('id', c.id, 'add', c.add_id, 'drop', c.drop_id, 'bid', c.bid, 'status', c.status, 'note', c.note) order by c.id), '[]')
+               from claims c where c.league_id = t.league_id and c.slot = t.slot and c.status = 'pending'))
+  from team_secrets s join teams t using (league_id, slot) where s.code = upper(trim(p_code))
+$$;
+-- A team's keepers for next season (players it holds now). The commissioner's start checks the limit.
+create or replace function set_keepers(p_code text, p_ids text[]) returns json
+language plpgsql security definer set search_path = quad as $$
+declare s team_secrets := ql_team(p_code); x text;
+begin
+  if s.code is null then raise exception 'Unknown team code.'; end if;
+  if coalesce(array_length(p_ids, 1), 0) > 80 then raise exception 'Too many keepers.'; end if;
+  foreach x in array coalesce(p_ids, '{}') loop
+    if x like '%:coach:%' then raise exception 'Coaches are drafted again every year.'; end if;
+    if not exists (select 1 from holdings where league_id = s.league_id and slot = s.slot and player_id = x and until is null) then raise exception 'You don''t hold %.', split_part(x, ':', 2); end if;
+  end loop;
+  update teams set keep = coalesce(p_ids, '{}') where league_id = s.league_id and slot = s.slot;
+  return my_team(p_code);
+end $$;
+-- Keepers so the whole league can see who is kept (shown to the commissioner and on rosters).
+create or replace function league_keepers(p_league uuid) returns json language sql stable security definer set search_path = quad as $$
+  select coalesce(json_agg(json_build_object('slot', slot, 'keep', keep) order by slot), '[]') from teams where league_id = p_league
+$$;
+/* Start the next season. The commissioner's browser works out the new settings (seed, season, draft
+   order, keeper counts and traded picks) and the draft plan with the same engine as everything else.
+   p_keep: {slot: [player ids]}. p_owed: coach picks already earned by keepers that fill a lineup.
+   Team and commissioner codes move to the new season, so everyone's link opens it; the old season
+   stays readable by its address and points to the new one. */
+create or replace function commish_next_season(p_code text, p_settings jsonb, p_plan int[], p_start timestamptz, p_keep jsonb, p_owed jsonb)
+returns json language plpgsql security definer set search_path = quad as $$
+declare lid uuid := ql_commish(p_code); lg leagues; nid uuid; t record; x text; k int := 0; lim int; budget int := coalesce((p_settings->'tx'->>'faab')::int, 0);
+begin
+  if lid is null then raise exception 'Not the commissioner code.'; end if;
+  select * into lg from leagues where id = lid for update;
+  if lg.settings ? 'next' then raise exception 'The next season has already started.'; end if;
+  if not ql_done(lid) then raise exception 'Finish this draft first.'; end if;
+  if array_length(p_plan, 1) is null or array_length(p_plan, 1) > 2000 then raise exception 'Bad draft order.'; end if;
+  lim := coalesce((p_settings->>'keepLimit')::int, 0);
+  insert into leagues (name, settings, plan, clock_hours, pause_overnight, draft_start, clock_from, owed)
+    values (lg.name, p_settings || jsonb_build_object('prev', lid), p_plan, lg.clock_hours, lg.pause_overnight, p_start, p_start, case when jsonb_typeof(p_owed) = 'array' then p_owed else '[]' end)
+    returning id into nid;
+  for t in select * from teams where league_id = lid order by slot loop
+    insert into teams (league_id, slot, name, owner, avatar_v, faab) values (nid, t.slot, t.name, t.owner, t.avatar_v, budget);
+    if jsonb_array_length(coalesce(p_keep->(t.slot::text), '[]')) > lim then raise exception '% has more than % keepers.', t.name, lim; end if;
+    for x in select jsonb_array_elements_text(coalesce(p_keep->(t.slot::text), '[]')) loop
+      if not exists (select 1 from holdings where league_id = lid and slot = t.slot and player_id = x and until is null) then raise exception '% no longer holds %.', t.name, split_part(x, ':', 2); end if;
+      k := k + 1;
+      insert into picks (league_id, n, slot, player_id, auto, kind) values (nid, -k, t.slot, x, false, 'keeper');
+      insert into holdings (league_id, slot, player_id, since, until, how) values (nid, t.slot, x, null, null, 'keep');
+    end loop;
+  end loop;
+  insert into avatars (league_id, slot, img) select nid, slot, img from avatars where league_id = lid;
+  insert into writeins (league_id, id, player, added_by, created_at) select nid, id, player, added_by, created_at from writeins where league_id = lid;
+  update team_secrets set league_id = nid where league_id = lid;
+  update league_secrets set league_id = nid where league_id = lid;
+  update leagues set settings = settings || jsonb_build_object('next', nid) where id = lid;
+  return json_build_object('ok', true, 'league_id', nid);
+end $$;
+grant execute on function set_keepers(text, text[]), league_keepers(uuid), commish_next_season(text, jsonb, int[], timestamptz, jsonb, jsonb) to anon, authenticated;

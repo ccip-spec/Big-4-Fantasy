@@ -38,8 +38,9 @@
     const off = sport === "NFL" ? 1 : 0, n = Math.round((Date.parse(ds + "T12:00:00Z") - Date.parse(monday1(cal) + "T12:00:00Z")) / DAY) - off;
     return Math.floor(n / 7) + 1;
   }
-  // The dates a calendar counts. The calendar-year option counts exactly 2027.
-  const bounds = (cal, calName) => calName === "A" ? { from: "2027-01-01", to: "2027-12-31" } : { from: monday1(cal), to: addDays(monday1(cal), 7 * cal.len) };
+  // The dates a calendar counts. The calendar-year option counts exactly its year (the year it starts into).
+  const bounds = (cal, calName) => { if (calName !== "A") return { from: monday1(cal), to: addDays(monday1(cal), 7 * cal.len) };
+    const y = addDays(cal.start, 14).slice(0, 4); return { from: y + "-01-01", to: y + "-12-31" }; };
   // Did team `slot` hold player `id` for the whole window [start, end)?
   const heldAll = (holdings, slot, id, start, end) => holdings.some(h => h.slot === slot && h.id === id &&
     (h.since === null || +new Date(h.since) <= start) && (h.until === null || +new Date(h.until) >= end));

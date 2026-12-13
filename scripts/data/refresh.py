@@ -74,7 +74,7 @@ def points(sp, st, group):
             return 3 * short + 4 * s(st, "kicking.fieldGoalsMade40_49") + 5 * s(st, "kicking.fieldGoalsMade50") + s(st, "kicking.extraPointsMade") - miss
         return (0.04 * s(st, "passing.passingYards") + 4 * s(st, "passing.passingTouchdowns") - s(st, "passing.interceptions")
                 + 0.1 * (s(st, "rushing.rushingYards") + s(st, "receiving.receivingYards")) + 6 * (s(st, "rushing.rushingTouchdowns") + s(st, "receiving.receivingTouchdowns"))
-                + 0.5 * s(st, "receiving.receptions") + 2 * s(st, "scoring.totalTwoPointConvs") - 2 * (s(st, "rushing.rushingFumblesLost") + s(st, "receiving.receivingFumblesLost")))
+                + 1 * s(st, "receiving.receptions") + 2 * s(st, "scoring.totalTwoPointConvs") - 2 * (s(st, "rushing.rushingFumblesLost") + s(st, "receiving.receivingFumblesLost")))
     if sp == "NBA":
         return (s(st, "offensive.points") + 0.5 * s(st, "offensive.threePointFieldGoalsMade") + 1.25 * s(st, "general.rebounds") + 1.5 * s(st, "offensive.assists")
                 + 2 * s(st, "defensive.steals") + 2 * s(st, "defensive.blocks") - 0.5 * s(st, "offensive.turnovers") + 1.5 * s(st, "general.doubleDouble") + 3 * s(st, "general.tripleDouble"))

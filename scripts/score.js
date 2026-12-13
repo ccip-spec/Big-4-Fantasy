@@ -86,11 +86,20 @@ async function scoreLeague(lg, M, today){
   }
   return rows;
 }
-async function run(leagues, todayOverride){
-  const { leagueModel } = require("./lib.js"), today = todayOverride || W.etDate(Date.now());
+// ESPN JSON (scoreboards and standings for the coach bonus)
+async function getJson(url){
+  for (let i = 0; i < 3; i++){
+    try { const r = await fetch(url, { headers: { "user-agent": "quad-league-scoring" } }); if (r.status === 404) return null; if (r.ok) return await r.json(); }
+    catch(e){}
+    await new Promise(r => setTimeout(r, 800 * (i + 1)));
+  }
+  return null;
+}
+async function run(leagues, todayOverride, get = getJson){
+  const { leagueModel } = require("./lib.js"), { coachRows } = require("./coaches.js"), today = todayOverride || W.etDate(Date.now()), ccache = new Map();
   for (const lg of leagues){
     if (!lg.holdings.length) continue;
-    const rows = await scoreLeague(lg, leagueModel(lg), today);
+    const M = leagueModel(lg), rows = (await scoreLeague(lg, M, today)).concat(await coachRows(lg, M, today, get, ccache));
     for (let i = 0; i < Math.max(rows.length, 1); i += 400) await rpc("job_write_scores", { p_league: lg.id, p_rows: rows.slice(i, i + 400), p_first: i === 0 });
     console.log(`${lg.name}: ${rows.length} team-weeks written`);
   }
